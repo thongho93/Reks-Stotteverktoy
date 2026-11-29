@@ -59,7 +59,7 @@ import {
   tokenRegexSource,
   usePreparatRows,
 } from "../utils/preparat";
-import { buildPreviewContent, templateHasPreparatToken, templateUsesPreparat1 } from "../utils/content";
+import { buildPreviewContent, removeCompanyName, templateHasPreparatToken, templateUsesPreparat1 } from "../utils/content";
 import { renderContentWithPreparatHighlight } from "../utils/render";
 import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
@@ -576,11 +576,10 @@ export default function StandardTekstPage() {
   }, []);
 
   const DEFAULT_NEW_STANDARDTEKST_CONTENT =
-    "Hei, og takk for at du har valgt Farmasiet til å levere dine reseptvarer.\n\n" +
+    "Hei, og takk for bestillingen din.\n\n" +
     "\n" +
     "Vennlig hilsen\n" +
-    "XX, farmasøyt\n" +
-    "Farmasiet";
+    "XX, farmasøyt";
 
   const clearInputFields = () => {
     // Reset tall fields based on the currently selected template
@@ -612,8 +611,9 @@ export default function StandardTekstPage() {
     clearNumbersAndDate: () => clearInputFields(),
   });
 
+  // Det som vises og kopieres. Redigering jobber på teksten slik den er lagret.
   const activeTemplateContent = useMemo(
-    () => normalizeTemplateContent(selected?.content ?? ""),
+    () => removeCompanyName(normalizeTemplateContent(selected?.content ?? "")),
     [selected?.content],
   );
   const [tallByIndex, setTallByIndex] = useState<Record<number, string>>({ 0: "" });

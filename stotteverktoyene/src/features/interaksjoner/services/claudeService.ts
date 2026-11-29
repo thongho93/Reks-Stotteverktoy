@@ -64,8 +64,7 @@ Tilpass «bør unngås» til relevansgraden (f.eks. «bør tas med forholdsregle
 
 7) Signatur:
 «Vennlig hilsen
-[fornavn hvis oppgitt, ellers XX], farmasøyt
-Farmasiet»
+[fornavn hvis oppgitt, ellers XX], farmasøyt»
 
 FORMAT:
 - Returner KUN selve kundemeldingen, uten overskrifter eller metakommentarer.

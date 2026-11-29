@@ -2,7 +2,7 @@
   {
     "id": "2026-11-29",
     "date": "2026-11-29",
-    "summary": "Standardtekster har fått nytt oppsett, med tydeligere tekstliste og faste knapper nederst.",
+    "summary": "Standardtekster har fått nytt oppsett. Navnet Farmasiet er fjernet fra hilsen og signatur i kundetekstene.",
     "items": [
       {
         "type": "forbedret",

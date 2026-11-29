@@ -93,11 +93,10 @@ export default function StandardTekstContent({
   const TOKEN_OPTIONS = useMemo(() => STANDARDTEKST_TOKEN_DEFS, []);
 
   const DEFAULT_NEW_STANDARDTEKST_CONTENT =
-    "Hei, og takk for at du har valgt Farmasiet til å levere dine reseptvarer.\n\n" +
+    "Hei, og takk for bestillingen din.\n\n" +
     "\n" +
     "Vennlig hilsen\n" +
-    "XX, farmasøyt\n" +
-    "Farmasiet";
+    "XX, farmasøyt";
   const DEFAULT_NEW_STANDARDTEKST_CURSOR_POS = Math.max(
     0,
     DEFAULT_NEW_STANDARDTEKST_CONTENT.indexOf("\n\n") + 2

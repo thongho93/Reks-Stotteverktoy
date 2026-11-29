@@ -24,6 +24,13 @@ const usesPrimarySecondaryTokens = (text: string) =>
 
 const hasPreparat2Token = (text: string) => /\{\{\s*PREPARAT2\s*\}\}|\bPREPARAT2\b/.test(text);
 
+// Tekstene i databasen nevner firmanavnet i hilsen og signatur. Det utelates ved
+// visning og kopiering; selve tekstene er uendret. «farmasiet.no» beholdes.
+export const removeCompanyName = (text: string) =>
+  (text ?? "")
+    .replace(/takk for at du har valgt Farmasiet[^.!\n]*/g, "takk for bestillingen din")
+    .replace(/\r?\n[ \t]*Farmasiet[ \t]*(?=\r?\n|$)/g, "");
+
 export const replaceFirstName = (text: string, firstName?: string | null) => {
   if (!firstName) return text;
   return text.replace(/\bXX\b/g, firstName);
