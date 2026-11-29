@@ -1,70 +1,21 @@
 ---
 name: dev-preview-login
-description: Start Reks-Støtteverktøy dev-serveren på port 5173 og logg inn automatisk med testbrukeren. Bruk når brukeren ber om å "starte dev", "start preview", "åpne appen", "kjør prosjektet", eller liknende — alt der målet er å få appen i gang i Claude Preview ferdig innlogget. Skipper ikke selv om dev-serveren allerede kjører på feil port; da skal den ryddes opp først.
+description: Start Reks-Støtteverktøy dev-serveren på port 5173 uten innlogging. Bruk når brukeren ber om å "starte dev", "start preview", "åpne appen", "kjør prosjektet", eller liknende — alt der målet er å få appen i gang i Claude Preview. Skipper ikke selv om dev-serveren allerede kjører på feil port; da skal den ryddes opp først.
 ---
 
 # dev-preview-login
 
-Mål: Reks-Støtteverktøy skal starte på **port 5173** og være **innlogget med testbrukeren** før du gir kontrollen tilbake. Skillen er prosjekt-lokal og fungerer på enhver maskin som har repoet — forutsatt at maskinen har en lokal `.env.local` med dev-credentials.
+Mål: Reks-Støtteverktøy skal starte på **port 5173** og være **åpen uten innlogging** før du gir kontrollen tilbake.
 
-## Credentials
+## Innlogging
 
-Credentials leses fra `stotteverktoyene/.env.local` (gitignored). Forventede nøkler:
+Det logges ikke inn i testmiljøet. Ikke fyll ut login-skjemaet, ikke les passord fra `.env.local`, og ikke spør brukeren om passord.
 
-```
-DEV_LOGIN_EMAIL=<e-post>
-DEV_LOGIN_PASSWORD=<passord>
-```
+I stedet slipper `VITE_SKIP_LOGIN=true` i `stotteverktoyene/.env.local` (gitignored) deg forbi innloggingen, se [RequireAuth.tsx](../../../stotteverktoyene/src/app/auth/RequireAuth.tsx). Flagget virker bare på dev-serveren, ikke i produksjonsbygg.
 
-### Steg 0 — sørg for at credentials finnes (kjør FØR alt annet)
-
-Dette steget gjør førstegangs-oppsett på en ny maskin selv-betjent: hvis filen eller en nøkkel mangler, spør brukeren via `AskUserQuestion` og skriv verdiene til `.env.local` for deg.
-
-1. Les `stotteverktoyene/.env.local` med PowerShell-snutten under. Den setter `$email` og `$password` hvis filen finnes og nøklene er fylt inn.
-2. Hvis filen mangler eller `DEV_LOGIN_PASSWORD` er tom:
-   - Bruk `AskUserQuestion` med spørsmål: **"Passordet for dev-login mangler i `stotteverktoyene/.env.local`. Hva er passordet for `<e-post>`?"** — gi to alternativer: "Bruk samme testkonto som tidligere" og "Annet (skriv inn)". Brukerens svar er passordet i klartekst.
-   - Hvis `DEV_LOGIN_EMAIL` også er tom: spør om e-post først på samme måte.
-   - Skriv verdiene til `stotteverktoyene/.env.local` med `Set-Content -Encoding utf8` (se snutt under). Hvis filen ikke finnes fra før, opprett den.
-   - Ikke gjenta passordet tilbake til brukeren i tekst-svaret. Bekreft kun: "Lagret i .env.local."
-3. Les filen på nytt og fortsett.
-
-Lese-snutt (PowerShell):
-```powershell
-$envFile = "stotteverktoyene/.env.local"
-$creds = @{}
-if (Test-Path $envFile) {
-    Get-Content $envFile | Where-Object { $_ -match '^\s*[^#].*=' } | ForEach-Object {
-        $k, $v = $_ -split '=', 2
-        $creds[$k.Trim()] = $v.Trim()
-    }
-}
-$email = $creds['DEV_LOGIN_EMAIL']
-$password = $creds['DEV_LOGIN_PASSWORD']
-$needsEmail = [string]::IsNullOrWhiteSpace($email)
-$needsPassword = [string]::IsNullOrWhiteSpace($password)
-Write-Output "needsEmail=$needsEmail needsPassword=$needsPassword"
-```
-
-Skrive-snutt (PowerShell) — kall den ETTER at du har samlet inn manglende verdier fra brukeren:
-```powershell
-$envFile = "stotteverktoyene/.env.local"
-$lines = @(
-    "# Lokale dev-credentials for auto-login via Claude-skillen dev-preview-login.",
-    "# Denne filen er .gitignored — den skal IKKE committes.",
-    "",
-    "DEV_LOGIN_EMAIL=$email",
-    "DEV_LOGIN_PASSWORD=$password"
-)
-Set-Content -Path $envFile -Value $lines -Encoding utf8
-```
-
-Bruk `$email`/`$password` i steg 4 (login). Ikke ekko verdiene til terminalen ut over `needsEmail`/`needsPassword`-flagget.
-
-> **Sikkerhet:** `.env.local` skal aldri committes (den er allerede i `.gitignore`). Den dedikerte testkontoen er kun for lokal utvikling — ikke legg ekte/personlige credentials der.
+Uten innlogging lastes ikke data som `firestore.rules` krever innlogging for, og Rekspert-menyene vises ikke. Trenger oppgaven dette, må brukeren selv logge inn i nettleserpanelet.
 
 ## Steg
-
-> Steg 0 (credentials-sjekk + evt. innhenting) er beskrevet i seksjonen "Credentials" over. Kjør det FØR resten.
 
 ### 1. Forhåndssjekker (fersk klone)
 
@@ -103,6 +54,15 @@ if ($missing) { Write-Output "missingData=$($missing -join ',')" }
 ```
 Hvis noen mangler: kjør `npm --prefix stotteverktoyene run pim:sync` og/eller `npm --prefix stotteverktoyene run raad:sync` for å generere dem. Disse er gitignored men whitelistet i `.gitignore` (linje 45–46) — de skal eksistere lokalt, ikke i git. Hvis sync-scriptene feiler (typisk fordi de trenger Excel/CSV-kildefiler som ikke ligger i klonen), rapporter til brukeren og fortsett uten — appen kjører fortsatt, men Produkt-og-råd-/Interaksjon-sidene vil ikke laste data.
 
+**d) Flagget for å hoppe over innlogging:**
+```powershell
+$envFile = "stotteverktoyene/.env.local"
+if (-not ((Test-Path $envFile) -and (Select-String -Path $envFile -Pattern '^\s*VITE_SKIP_LOGIN\s*=\s*(true|false)\s*$' -Quiet))) {
+    Add-Content -Path $envFile -Value "`nVITE_SKIP_LOGIN=true" -Encoding utf8
+}
+```
+Står det `VITE_SKIP_LOGIN=false`, har brukeren slått innloggingen på med vilje. La linjen stå.
+
 ### 2. Frigjør port 5173
 
 Sjekk om noen lytter på 5173. Hvis det er en gammel `node`-prosess (typisk en glemt Vite-instans), drep den. Hvis det er noe annet — stopp og spør brukeren før du dreper.
@@ -132,37 +92,15 @@ Hvis du får en feil om at porten er opptatt: gå tilbake til steg 2.
 
 ### 4. Vent på serveren
 
-Bruk `preview_logs` (eller `preview_snapshot`) til Vite rapporterer "ready" og appen mounter. Vanligvis tar første snapshot 1–2 sekunder. Hvis du fortsatt ser "Failed to resolve import" på en pakke etter forhåndssjekkene — kjør `npm --prefix stotteverktoyene install` på nytt og restart serveren med `preview_stop` + `preview_start`.
+Bruk `preview_logs` (eller `read_page`) til Vite rapporterer "ready" og appen mounter. Vanligvis tar det 1–2 sekunder. Hvis du fortsatt ser "Failed to resolve import" på en pakke etter forhåndssjekkene — kjør `npm --prefix stotteverktoyene install` på nytt og restart serveren med `preview_stop` + `preview_start`.
 
-### 5. Logg inn
+### 5. Bekreft og rapporter
 
-Login-skjemaet er Firebase Auth via MUI TextFields (se [stotteverktoyene/src/app/auth/LoginPage.tsx](../../../stotteverktoyene/src/app/auth/LoginPage.tsx)). Selektorer:
+Åpne http://localhost:5173/ og sjekk med `read_page` at hovedmenyen vises (sidebar med "OMEQ-beregning", "Standardtekster" osv.). Står fanen allerede på `/login`, naviger til `/` på nytt.
 
-- E-post: `input[autocomplete="email"]`
-- Passord: `input[type="password"]`
-- Submit: `button[type="submit"]` inni `.authForm` (knappen viser "LOGG INN")
+Gi brukeren én kort linje med URL-en og om appen åpnet uten innlogging.
 
-Steg:
-
-1. `preview_snapshot` — bekreft at du ser login-skjemaet ("Logg inn"-overskrift). Hvis du i stedet ser hovedmenyen (sidebar med "OMEQ-beregning", "Standardtekster" osv.) er du allerede innlogget fra forrige sesjon — hopp til steg 6.
-2. `preview_fill` med `input[autocomplete="email"]` → `$email` (fra `.env.local`)
-3. `preview_fill` med `input[type="password"]` → `$password` (fra `.env.local`)
-4. `preview_click` på `button[type="submit"]`
-5. `preview_snapshot` igjen.
-
-**Sjekk utfallet:**
-
-- Hvis snapshot viser sidebar med menypunkter ("OMEQ-beregning", "Standardtekster", osv.) → innlogget OK. Fortsett til steg 6.
-- Hvis snapshot viser tekst om at brukeren venter på godkjenning, eller URL inneholder `/pending-approval` → testbrukeren er ikke godkjent i Firestore (`approved: false`). Se [RequireRekspert.tsx:74](../../../stotteverktoyene/src/app/auth/RequireRekspert.tsx) og [useAuthUser.ts](../../../stotteverktoyene/src/app/auth/useAuthUser.ts). Rapporter dette til brukeren — Firebase-bruker må manuelt settes `approved: true` i Firestore-doc `users/<uid>`. Ikke prøv å logge inn med en annen bruker uten å spørre.
-- Hvis snapshot viser `Alert severity="error"` i skjemaet (tekst på rød bakgrunn) → rapporter feilmeldingens tekst og stopp. Ikke prøv andre passord.
-
-### 6. Bekreft og rapporter
-
-Gi brukeren én kort linje med:
-- URL (http://localhost:5173/)
-- Innlogget-status (ja / venter på godkjenning / feil + tekst)
-
-Ikke ta `preview_screenshot` med mindre brukeren ba om det.
+Ikke ta skjermbilde med mindre brukeren ba om det.
 
 ## Feilmodi
 
@@ -170,6 +108,5 @@ Ikke ta `preview_screenshot` med mindre brukeren ba om det.
 - **Port 5173 opptatt av ikke-node-prosess:** Stopp, spør brukeren før du dreper.
 - **Pakke ikke funnet (`Failed to resolve import`):** Kjør `npm --prefix stotteverktoyene install`, restart server.
 - **Datafiler mangler og sync-script feiler:** Rapporter, fortsett — appen kjører, men noen sider mangler data.
-- **Login → `/pending-approval`:** Testbruker ikke godkjent i Firestore. Rapporter, ikke prøv andre brukere.
-- **Login feiler med "user not found" / "wrong password":** Bruker slettet eller passord endret. Rapporter — ikke prøv andre passord.
-- **Login-skjemaet vises ikke (siden er blank):** Sjekk `preview_console_logs` for runtime errors og rapporter.
+- **Havner på `/login`:** Sjekk at `.env.local` har `VITE_SKIP_LOGIN=true` og at `RequireAuth.tsx` på denne branchen leser flagget. Restart serveren. Hjelper ikke det, rapporter og la brukeren logge inn selv.
+- **Siden er blank:** Sjekk `read_console_messages` for runtime errors og rapporter.
