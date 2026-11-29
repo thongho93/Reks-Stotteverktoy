@@ -16,8 +16,8 @@
       },
       {
         "type": "forbedret",
-        "title": "Dato og formulering rett i teksten",
-        "text": "Klikk på feltet i teksten for å velge dato eller formulering. En tekst kan ikke lenger kopieres med tom dato."
+        "title": "Velg rett i teksten",
+        "text": "Klikk på feltet i teksten for å velge dato, klokkeslett eller formulering. En tekst kan ikke lenger kopieres med tom dato."
       },
       {
         "type": "forbedret",

@@ -2,6 +2,8 @@ import type { ChangeEvent, KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { Box } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 
+import ClockTokenInput from "../components/ClockTokenInput";
+import type { ClockChoice } from "../components/ClockTokenInput";
 import DateTokenInput from "../components/DateTokenInput";
 import FormuleringTokenInput from "../components/FormuleringTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
@@ -22,6 +24,8 @@ export function renderContentWithPreparatHighlight(
     onDatoPick?: (iso: string) => void;
     onDatoMndPick?: (iso: string) => void;
     klokkeslettDagValue?: string;
+    /** Når satt velges klokkeslett og dag rett på tokenet i teksten. */
+    clock?: ClockChoice;
     virkestoffValue?: string;
     formuleringValue?: string;
     formuleringValues?: string[];
@@ -336,6 +340,14 @@ export function renderContentWithPreparatHighlight(
         outlineOffset: "1px",
       },
     }) as const;
+
+  // Klikkbart klokkeslett: alltid utfylt, siden det foreslås automatisk.
+  const clockButtonSx = {
+    ...placeholderTallSx,
+    borderStyle: "solid",
+    cursor: "pointer",
+    "&:focus-visible": { outline: "2px solid currentColor", outlineOffset: "1px" },
+  } as const;
 
   const placeholderVirkestoffSx = {
     ...tokenPlaceholderSx,
@@ -713,6 +725,10 @@ export function renderContentWithPreparatHighlight(
           if (klokkeslettMatch) {
             const v = (opts?.klokkeslettDagValue ?? "").trim();
             const label = v || "KLOKKESLETT_DAG";
+
+            if (opts?.clock) {
+              return <ClockTokenInput key={i} {...opts.clock} value={v} sx={clockButtonSx} />;
+            }
 
             return (
               <Box key={i} component="span" sx={placeholderTallSx}>

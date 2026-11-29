@@ -13,7 +13,6 @@ import {
   DialogTitle,
   FormControlLabel,
   IconButton,
-  MenuItem,
   Paper,
   Snackbar,
   Stack,
@@ -66,6 +65,7 @@ import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
 import { useStandardTekstHotkeys } from "../hooks/useStandardTekstHotkeys";
 import PreparatPanel from "../components/PreparatPanel";
+import type { ClockDay } from "../components/ClockTokenInput";
 import PinkSwitch from "../components/PinkSwitch";
 import { deleteStandardTekst } from "../utils/deleteStandardTekst";
 import type { StandardTekstFollowUp } from "../types";
@@ -162,10 +162,9 @@ function parsePalettePrefill(value: unknown): PalettePrefill | null {
   return result;
 }
 
-type ClockTallDay = "today" | "tomorrow" | "sunday";
+type ClockTallDay = ClockDay;
 const CLOCK_TALL_OPTIONS = ["11:00", "12:00", "13:00", "14:00", "15:00"] as const;
 const DEFAULT_CLOCK_TALL_TIME = "11:00";
-const CUSTOM_CLOCK_VALUE = "__custom__";
 // Fraseverdi (ikke et klokkeslett): rendres som "i løpet av dagen" og fjerner
 // «(innen) klokken» rett foran tokenet, slik at setningen leser naturlig.
 const DURING_DAY_VALUE = "during-day";
@@ -648,7 +647,6 @@ export default function StandardTekstPage() {
   const [clockDay, setClockDay] = useState<ClockTallDay>(() =>
     getAutomaticClockTallDay(getAutomaticClockTallTime()),
   );
-  const [clockCustomMode, setClockCustomMode] = useState<boolean>(true);
   // true så lenge klokkeslettet fortsatt følger det tidsavhengige auto-forslaget.
   // Settes false så snart brukeren selv velger et klokkeslett/dag, slik at et bevisst
   // valg aldri overstyres av den løpende oppdateringen under.
@@ -663,7 +661,6 @@ export default function StandardTekstPage() {
     const auto = getAutomaticClockTallTime();
     setClockTime(auto);
     setClockDay(getAutomaticClockTallDay(auto));
-    setClockCustomMode(true);
     setClockAutoManaged(true);
   }, []);
 
@@ -1174,6 +1171,30 @@ export default function StandardTekstPage() {
     }
   };
 
+  const clearClockError = () => {
+    if (
+      errorLocal?.startsWith("Fyll inn feltet før du kopierer teksten") ||
+      errorLocal?.startsWith("Velg klokkeslett")
+    ) {
+      setErrorLocal(null);
+    }
+  };
+
+  // Et bevisst valg slår av den løpende auto-oppdateringen. Dagen foreslås ut fra
+  // klokkeslettet og kan overstyres etterpå.
+  const handleClockTimePick = (time: string) => {
+    setClockAutoManaged(false);
+    setClockTime(time);
+    if (time !== DURING_DAY_VALUE) setClockDay(getAutomaticClockTallDay(time));
+    clearClockError();
+  };
+
+  const handleClockDayPick = (day: ClockTallDay) => {
+    setClockAutoManaged(false);
+    setClockDay(day);
+    clearClockError();
+  };
+
   const handleMonthPicker = (iso: string) => {
     if (!iso) {
       setDatoInput("");
@@ -1369,7 +1390,6 @@ export default function StandardTekstPage() {
       const clockTimeToUse = pendingPalette.clockTime ?? DEFAULT_CLOCK_TALL_TIME;
       setClockTime(clockTimeToUse);
       setClockDay(pendingPalette.clockDay ?? getAutomaticClockTallDay(clockTimeToUse));
-      setClockCustomMode(true);
       // Gjenopprettet, lagret klokkeslett er et bevisst valg – ikke auto-styrt.
       setClockAutoManaged(false);
       setDatoInput(pendingPalette.datoInput ?? "");
@@ -2516,157 +2536,6 @@ export default function StandardTekstPage() {
     }
   };
 
-  // Klokkeslett er det eneste feltet som ikke fylles ut inne i teksten.
-  // TALL, DOSERING, FRITEKST, FORMULERING og DATO fylles inline i teksten (se previewNode).
-  const inputControls =
-    selected &&
-    templateHasKlokkeslettDagToken(activeTemplateContent) && (
-      <Box
-        sx={{
-          display: "grid",
-          gap: 0.75,
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))",
-          alignItems: "start",
-        }}
-      >
-        {templateHasKlokkeslettDagToken(activeTemplateContent) && (
-          <Paper
-            className={styles.inputControlCard}
-            elevation={0}
-            sx={{
-              order: 2,
-              p: 1,
-            }}
-          >
-            {(() => {
-              const isPhraseTime = clockTime === DURING_DAY_VALUE;
-              const selectedClockTime = isPhraseTime
-                ? DURING_DAY_VALUE
-                : CLOCK_TALL_OPTIONS.includes(
-                      clockTime as (typeof CLOCK_TALL_OPTIONS)[number],
-                    )
-                  ? clockTime
-                  : "";
-              // "I løpet av dagen" er en frase uten dag. Dag-feltet
-              // skjules derfor i frasemodus, men "Eget klokkeslett" vises
-              // fortsatt slik at man kan skrive inn et klokkeslett manuelt
-              // (som da forlater frasemodus).
-              const showDay = !isPhraseTime;
-              const showCustom = clockCustomMode || isPhraseTime;
-              const visibleFields = 1 + (showDay ? 1 : 0) + (showCustom ? 1 : 0);
-              const columnCount = Math.max(visibleFields, 1);
-
-              return (
-                <Box
-                  sx={{
-                    display: "grid",
-                    gap: 1,
-                    gridTemplateColumns: {
-                      xs: "1fr",
-                      sm: "repeat(2, minmax(0, 1fr))",
-                      md: `repeat(${columnCount}, minmax(0, 1fr))`,
-                    },
-                    alignItems: "start",
-                    justifyContent: "stretch",
-                  }}
-                >
-                  <TextField
-                    select
-                    label="Klokkeslett"
-                    size="small"
-                    sx={{ width: "100%", minWidth: 0 }}
-                    value={selectedClockTime}
-                    onChange={(e) => {
-                      // Bevisst valg: slå av løpende auto-oppdatering.
-                      setClockAutoManaged(false);
-                      if (e.target.value === DURING_DAY_VALUE) {
-                        // Behold clockCustomMode så "Eget klokkeslett" fortsatt vises
-                        // og et klokkeslett kan skrives inn manuelt.
-                        setClockCustomMode(true);
-                        setClockTime(DURING_DAY_VALUE);
-                      } else if (e.target.value === CUSTOM_CLOCK_VALUE) {
-                        setClockCustomMode(true);
-                        if (!clockTime || clockTime === DURING_DAY_VALUE) {
-                          setClockTime(DEFAULT_CLOCK_TALL_TIME);
-                        }
-                        setClockDay((prev) => prev ?? getAutomaticClockTallDay(DEFAULT_CLOCK_TALL_TIME));
-                      } else {
-                        setClockCustomMode(true);
-                        setClockTime(e.target.value);
-                        setClockDay(getAutomaticClockTallDay(e.target.value));
-                      }
-
-                      if (
-                        errorLocal?.startsWith("Fyll inn feltet før du kopierer teksten") ||
-                        errorLocal?.startsWith("Velg klokkeslett")
-                      ) {
-                        setErrorLocal(null);
-                      }
-                    }}
-                  >
-                    {CLOCK_TALL_OPTIONS.map((time) => (
-                      <MenuItem key={time} value={time}>
-                        kl. {time.slice(0, 2)}
-                      </MenuItem>
-                    ))}
-                    <MenuItem value={DURING_DAY_VALUE}>I løpet av dagen</MenuItem>
-                  </TextField>
-
-                  {showDay && (
-                    <TextField
-                      select
-                      label="Dag"
-                      size="small"
-                      sx={{ width: "100%", minWidth: 0 }}
-                      value={clockDay}
-                      onChange={(e) => {
-                        setClockAutoManaged(false);
-                        setClockDay(e.target.value as ClockTallDay);
-                        if (errorLocal?.startsWith("Velg klokkeslett")) {
-                          setErrorLocal(null);
-                        }
-                      }}
-                    >
-                      <MenuItem value="today">I dag</MenuItem>
-                      <MenuItem value="tomorrow">I morgen</MenuItem>
-                      <MenuItem value="sunday">Søndag</MenuItem>
-                    </TextField>
-                  )}
-
-                  {showCustom && (
-                    <TextField
-                      label="Eget klokkeslett"
-                      type="time"
-                      size="small"
-                      sx={{ width: "100%", minWidth: 0 }}
-                      // I frasemodus er feltet tomt til man skriver inn et
-                      // klokkeslett; da forlates frasemodus automatisk.
-                      value={isPhraseTime ? "" : clockTime}
-                      onChange={(e) => {
-                        const nextTime = e.target.value;
-                        setClockAutoManaged(false);
-                        setClockCustomMode(true);
-                        setClockTime(nextTime);
-                        if (nextTime) setClockDay(getAutomaticClockTallDay(nextTime));
-
-                        if (errorLocal?.startsWith("Velg klokkeslett")) {
-                          setErrorLocal(null);
-                        }
-                      }}
-                      slotProps={{
-                        inputLabel: { shrink: true },
-                        htmlInput: { step: 300 },
-                      }}
-                    />
-                  )}
-                </Box>
-              );
-            })()}
-          </Paper>
-        )}
-      </Box>
-    );
-
   const copyValidationError = selected && !isEditing ? getCopyValidationError() : null;
 
   return (
@@ -2699,8 +2568,8 @@ export default function StandardTekstPage() {
             <li>Søk i listen til venstre og velg en standardtekst. Trykk Enter i søkefeltet for å åpne øverste treff.</li>
             <li>Bruk stjernen for å lagre standardtekster som favoritter.</li>
             <li>Bruk "Søk etter preparat" for å sette inn PREPARAT automatisk. Du kan søke på navn eller varenummer.</li>
-            <li>Hvis teksten har egne felt, fyll inn tall, dato, formulering eller klokkeslett før du kopierer. Dato og formulering velges rett i teksten.</li>
-            <li>Klokkeslettfelt bruker faste valg og foreslår automatisk i dag eller i morgen ut fra lokal tid.</li>
+            <li>Hvis teksten har egne felt, fyll inn tall, dato, formulering eller klokkeslett før du kopierer. Dato, klokkeslett og formulering velges rett i teksten.</li>
+            <li>Klokkeslett velges ved å klikke på det i teksten. Appen foreslår tid og i dag eller i morgen ut fra klokka.</li>
             <li>Velg om produsent og pakningsstørrelse skal tas med i preparatteksten via bryterne under preparatsøket.</li>
             <li>Trykk «Kopier tekst» eller klikk i teksten for å kopiere. Hvis "Tøm etter kopiering" er på, nullstilles feltene automatisk etterpå.</li>
             {isAdmin && (
@@ -2936,6 +2805,14 @@ export default function StandardTekstPage() {
                 klokkeslettDagValue: templateHasKlokkeslettDagToken(activeTemplateContent)
                   ? formatClockTallValue(clockTime, clockDay)
                   : "",
+                clock: {
+                  time: clockTime,
+                  day: clockDay,
+                  times: CLOCK_TALL_OPTIONS,
+                  phraseValue: DURING_DAY_VALUE,
+                  onPickTime: handleClockTimePick,
+                  onPickDay: handleClockDayPick,
+                },
                 datoValue: effectiveDato,
                 datoMndValue: formattedDatoMnd,
                 datoIso: normalizedDato
@@ -3042,7 +2919,6 @@ export default function StandardTekstPage() {
               ) : null
             }
             categoryOptions={categoryOptions}
-            inputControls={inputControls}
           />
           </Box>
 

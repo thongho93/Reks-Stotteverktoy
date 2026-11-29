@@ -1019,13 +1019,3 @@
   flex-wrap: wrap;
   gap: 8px 14px;
 }
-
-/* Klokkeslett, dato og formulering: bare feltene, uten egen ramme. */
-.inputControlCard {
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  padding: 6px 0 0 !important;
-}
-

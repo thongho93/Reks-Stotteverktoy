@@ -48,7 +48,6 @@ type Props = {
   belowContent?: ReactNode;
 
   previewNode: ReactNode;
-  inputControls?: ReactNode;
   categoryOptions?: string[];
 };
 
@@ -75,7 +74,6 @@ export default function StandardTekstContent({
   editorTools,
   belowContent,
   previewNode,
-  inputControls,
   categoryOptions = [],
 }: Props) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -321,8 +319,6 @@ export default function StandardTekstContent({
           {selected.category}
         </Typography>
       )}
-
-      {inputControls}
 
       <Paper
         sx={{ position: "relative" }}

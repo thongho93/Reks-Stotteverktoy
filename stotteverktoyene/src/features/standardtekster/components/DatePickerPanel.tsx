@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent, RefObject } from "react";
 import { Box, IconButton } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-import type { Theme } from "@mui/material/styles";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import { accent, buttonReset, cellSx, chipSx, textInputSx } from "./pickerStyles";
 
 type Props = {
   /** yyyy-mm-dd. Utelates når bare måned kan velges. */
@@ -66,43 +65,6 @@ function parseTypedDate(text: string, fallbackYear: number): Date | null {
   const isReal = date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
   return isReal ? date : null;
 }
-
-const accent = (theme: Theme) => (theme.palette.mode === "dark" ? "#6fcf97" : "#2c7d53");
-const onAccent = (theme: Theme) => (theme.palette.mode === "dark" ? "#06140c" : "#ffffff");
-
-const buttonReset = {
-  font: "inherit",
-  color: "inherit",
-  background: "transparent",
-  border: "1px solid transparent",
-  cursor: "pointer",
-  "&:focus-visible": { outline: "2px solid", outlineColor: accent, outlineOffset: "1px" },
-} as const;
-
-const cellSx = (selected: boolean, current: boolean) =>
-  ({
-    ...buttonReset,
-    borderRadius: "10px",
-    fontSize: "0.85rem",
-    fontWeight: selected || current ? 700 : 500,
-    fontVariantNumeric: "tabular-nums",
-    borderColor: current && !selected ? accent : "transparent",
-    bgcolor: selected ? accent : "transparent",
-    color: selected ? onAccent : "inherit",
-    "&:hover": { bgcolor: selected ? accent : (theme: Theme) => alpha(accent(theme), 0.16) },
-  }) as const;
-
-const chipSx = {
-  ...buttonReset,
-  flex: 1,
-  minHeight: 32,
-  borderRadius: "999px",
-  borderColor: "divider",
-  fontSize: "0.78rem",
-  fontWeight: 600,
-  whiteSpace: "nowrap",
-  "&:hover": { borderColor: accent, bgcolor: (theme: Theme) => alpha(accent(theme), 0.12) },
-} as const;
 
 export default function DatePickerPanel({
   dateIso,
@@ -261,21 +223,7 @@ export default function DatePickerPanel({
               if (parsed) pickDay(parsed);
               else setInvalid(Boolean(typed.trim()));
             }}
-            sx={{
-              width: "100%",
-              boxSizing: "border-box",
-              height: 36,
-              px: 1.25,
-              font: "inherit",
-              fontSize: "0.85rem",
-              color: "inherit",
-              bgcolor: "transparent",
-              border: "1px solid",
-              borderColor: invalid ? "error.main" : "divider",
-              borderRadius: "10px",
-              outline: "none",
-              "&:focus": { borderColor: invalid ? "error.main" : accent },
-            }}
+            sx={textInputSx(invalid)}
           />
           {invalid && (
             <Box role="alert" sx={{ mt: 0.5, fontSize: "0.75rem", color: "error.main" }}>
