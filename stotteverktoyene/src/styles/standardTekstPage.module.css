@@ -563,7 +563,7 @@
   min-width: 0;
   min-height: 0;
   /* Sidemarg som holder innholdet i en midtstilt kolonne på inntil 760px. */
-  --std-gutter: max(24px, calc(50% - 380px));
+  --std-gutter: max(16px, calc(50% - 380px));
 }
 
 @media (min-width: 900px) {
@@ -662,8 +662,7 @@
 }
 
 .groupToggle,
-.listItemTitle,
-.followUpPill {
+.listItemTitle {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -759,8 +758,7 @@
 }
 
 .groupToggle:focus-visible,
-.listItemTitle:focus-visible,
-.followUpPill:focus-visible {
+.listItemTitle:focus-visible {
   outline: 2px solid var(--std-accent);
   outline-offset: -2px;
 }
@@ -946,31 +944,19 @@
 }
 
 .actionButtons {
+  flex: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  margin-left: auto;
-}
-
-.followUpPill {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--std-line);
-  border-radius: 999px;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.followUpPill:hover {
-  border-color: var(--std-accent);
-  background: var(--std-selected);
+  min-width: 0;
 }
 
 .statusMissing,
 .statusReady {
-  max-width: 34ch;
+  flex: 1 1 100px;
+  min-width: 0;
   text-align: right;
   font-weight: 600;
   line-height: 1.35;
@@ -1018,4 +1004,200 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px 14px;
+}
+
+/* ---- Fast oppfølgingspanel til høyre for teksten ---- */
+
+.main {
+  container-type: inline-size;
+}
+
+.mainSplit {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mainColumn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.followPanel {
+  flex: 0 0 208px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  border-left: 1px solid var(--std-line);
+  background: var(--std-list);
+}
+
+/* Tekstens egne oppfølginger øverst, svarene tar resten av høyden. */
+.followContext {
+  flex: 0 1 auto;
+  max-height: 50%;
+  overflow-y: auto;
+  padding: 16px 10px 12px;
+  border-bottom: 1px solid var(--std-line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--std-line) transparent;
+}
+
+.followReplies {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 10px 8px;
+}
+
+.followScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+  scrollbar-color: var(--std-line) transparent;
+}
+
+.followSearch {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 0.85rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--std-line);
+  border-radius: 10px;
+  outline: none;
+}
+
+.followSearch:focus {
+  border-color: var(--std-accent);
+}
+
+.followHeading,
+.followSubheading {
+  margin: 0 0 8px;
+  padding: 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.followSubheading {
+  margin-top: 14px;
+}
+
+.followList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.followItem,
+.followBack {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+}
+
+.followItem {
+  min-height: 38px;
+  padding: 7px 8px;
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+.followItem:hover {
+  background: var(--std-hover);
+}
+
+.followItemCurrent,
+.followItemCurrent:hover {
+  background: var(--std-selected);
+  font-weight: 700;
+}
+
+.followBack {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border-color: var(--std-line);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.followBack:hover {
+  border-color: var(--std-accent);
+}
+
+.followBackHint {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.followItem:focus-visible,
+.followBack:focus-visible {
+  outline: 2px solid var(--std-accent);
+  outline-offset: -2px;
+}
+
+.followEmpty {
+  margin: 0;
+  padding: 0 8px;
+  font-size: 0.82rem;
+  opacity: 0.7;
+}
+
+/* Smal visning: panelet legges under teksten i stedet for ved siden av. */
+@container (max-width: 579px) {
+  .mainSplit {
+    flex-direction: column;
+  }
+
+  .followPanel {
+    flex: 0 0 40%;
+    overflow-y: auto;
+    border-left: 0;
+    border-top: 1px solid var(--std-line);
+  }
+
+  .followContext {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .followReplies {
+    flex: none;
+  }
+
+  .followScroll {
+    flex: none;
+    overflow: visible;
+  }
 }

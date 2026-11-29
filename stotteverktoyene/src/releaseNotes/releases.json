@@ -7,12 +7,12 @@
       {
         "type": "forbedret",
         "title": "Nytt oppsett i Standardtekster",
-        "text": "Tekstlisten er ryddigere og viser hele titler. Preparatsøket står øverst, og teksten ruller for seg."
+        "text": "Til høyre står alltid «Svar til kunden» med søk. Oppfølgingstekster vises samme sted, med vei tilbake til teksten du startet fra."
       },
       {
         "type": "nytt",
         "title": "Kopier tekst-knapp",
-        "text": "Nederst ligger Kopier tekst, Tøm og oppfølgingstekstene, og du ser hva som mangler før du kopierer. Du kan fortsatt klikke i teksten."
+        "text": "Nederst ligger Kopier tekst og Tøm, og du ser hva som mangler før du kopierer. Du kan fortsatt klikke i teksten."
       },
       {
         "type": "forbedret",

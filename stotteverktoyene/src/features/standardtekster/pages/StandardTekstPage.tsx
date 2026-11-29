@@ -64,6 +64,7 @@ import { renderContentWithPreparatHighlight } from "../utils/render";
 import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
 import { useStandardTekstHotkeys } from "../hooks/useStandardTekstHotkeys";
+import FollowUpPanel, { REPLY_CATEGORY } from "../components/FollowUpPanel";
 import PreparatPanel from "../components/PreparatPanel";
 import type { ClockDay } from "../components/ClockTokenInput";
 import PinkSwitch from "../components/PinkSwitch";
@@ -1892,8 +1893,37 @@ export default function StandardTekstPage() {
     setDragOverFollowUpId(null);
   };
 
+  // Utgangsteksten huskes mens man går mellom oppfølgingstekster, så valgene og
+  // veien tilbake blir stående.
+  const [followUpTrail, setFollowUpTrail] = useState<{ originId: string; currentId: string } | null>(
+    null,
+  );
+  const activeTrail =
+    followUpTrail && followUpTrail.currentId === selectedId ? followUpTrail : null;
+  const followUpOrigin = activeTrail
+    ? (items.find((item) => item.id === activeTrail.originId) ?? null)
+    : null;
+
+  // Velger man en tekst på annet vis (listen, søket), starter man på nytt.
+  useEffect(() => {
+    if (followUpTrail && followUpTrail.currentId !== selectedId) setFollowUpTrail(null);
+  }, [followUpTrail, selectedId]);
+
+  // Svarene som alltid står i oppfølgingspanelet.
+  const replyTexts = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          item.isActive !== false &&
+          (item.category ?? "").trim().toLowerCase() === REPLY_CATEGORY.toLowerCase(),
+      ),
+    [items],
+  );
+
   const openFollowUp = (id: string) => {
     if (guardSelect(id)) return;
+    const originId = activeTrail?.originId ?? selectedId;
+    setFollowUpTrail(originId && originId !== id ? { originId, currentId: id } : null);
     preserveInputsOnNextSelectRef.current = true;
     setSelectedId(id);
   };
@@ -2004,30 +2034,6 @@ export default function StandardTekstPage() {
       </Typography>
     </Box>
   );
-
-  const sortedFollowUps = useMemo(
-    () => [...((selected?.followUps ?? []) as StandardTekstFollowUp[])].sort((a, b) => a.label.localeCompare(b.label, "nb")),
-    [selected?.followUps]
-  );
-
-  // Preview for follow-up texts
-  const followUpsPreview = selected?.followUps?.length ? (
-    <>
-      <Typography variant="caption" color="text.secondary">
-        Oppfølging
-      </Typography>
-      {sortedFollowUps.map((fu: StandardTekstFollowUp) => (
-        <button
-          key={fu.id}
-          type="button"
-          className={styles.followUpPill}
-          onClick={() => openFollowUp(fu.id)}
-        >
-          {fu.label} →
-        </button>
-      ))}
-    </>
-  ) : null;
 
   // Hva som må fylles ut før teksten kan kopieres. null = klar til kopiering.
   // All validering kjører mot den effektive malen, ikke rå-malen.
@@ -2639,326 +2645,344 @@ export default function StandardTekstPage() {
         />
 
         <Box className={styles.main}>
-          <Box className={styles.mainTop}>
-            {lockBeforeEdit && (
-              <Box
-                sx={{ position: "absolute", inset: 0, zIndex: 20 }}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-              />
-            )}
+          <Box className={styles.mainSplit}>
+            <Box className={styles.mainColumn}>
+              <Box className={styles.mainTop}>
+                {lockBeforeEdit && (
+                  <Box
+                    sx={{ position: "absolute", inset: 0, zIndex: 20 }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                  />
+                )}
 
-            <Box ref={preparatSectionRef}>
-              <PreparatPanel
-                key={selectedId ?? "none"}
-                preparatRows={preparatRows}
-                clearOnCopy={clearOnCopy}
-                includeManufacturerInText={includeManufacturerInPreparatText}
-                includePackSizeInText={includePackSizeInPreparatText}
-                autoPasteNumericClipboard={autoPasteNumericClipboard}
-                searchResetSignal={selectedId}
-                onClearOnCopyChange={setClearOnCopy}
-                onIncludeManufacturerInTextChange={handleIncludeManufacturerInPreparatTextChange}
-                onIncludePackSizeInTextChange={handleIncludePackSizeInPreparatTextChange}
-                onAutoPasteNumericClipboardChange={setAutoPasteNumericClipboard}
-                inputRef={preparatSearchInputRef}
-                onPickText={(pick) => {
-                  const text = typeof pick === "string" ? pick : pick.text;
-                  const key = typeof pick === "string" ? pick : pick.key;
-                  const rowData = typeof pick === "string" ? undefined : pick.rowData;
+                <Box ref={preparatSectionRef}>
+                  <PreparatPanel
+                    key={selectedId ?? "none"}
+                    preparatRows={preparatRows}
+                    clearOnCopy={clearOnCopy}
+                    includeManufacturerInText={includeManufacturerInPreparatText}
+                    includePackSizeInText={includePackSizeInPreparatText}
+                    autoPasteNumericClipboard={autoPasteNumericClipboard}
+                    searchResetSignal={selectedId}
+                    onClearOnCopyChange={setClearOnCopy}
+                    onIncludeManufacturerInTextChange={handleIncludeManufacturerInPreparatTextChange}
+                    onIncludePackSizeInTextChange={handleIncludePackSizeInPreparatTextChange}
+                    onAutoPasteNumericClipboardChange={setAutoPasteNumericClipboard}
+                    inputRef={preparatSearchInputRef}
+                    onPickText={(pick) => {
+                      const text = typeof pick === "string" ? pick : pick.text;
+                      const key = typeof pick === "string" ? pick : pick.key;
+                      const rowData = typeof pick === "string" ? undefined : pick.rowData;
 
-                  addPickedPreparat(text, key, rowData);
+                      addPickedPreparat(text, key, rowData);
 
-                  // PREPARAT-kravet er nå oppfylt – fjern «Velg preparat»-meldingen.
-                  if (errorLocal?.startsWith("Velg preparat før")) {
-                    setErrorLocal(null);
-                  }
-
-                  // Hvis pick har virkestoff (FEST har vanligvis dette), lagre det for VIRKESTOFF-tokenet
-                  if (typeof pick !== "string") {
-                    const vRaw =
-                      (pick as any)?.virkestoff ??
-                      (pick as any)?.original?.virkestoff ??
-                      (pick as any)?.med?.virkestoff ??
-                      (pick as any)?.data?.virkestoff;
-                    const v = typeof vRaw === "string" ? vRaw.trim() : "";
-                    if (text && v) {
-                      setVirkestoffByKey((prev) => ({ ...prev, [String(key)]: v }));
-
-                      if (errorLocal?.startsWith("Velg et preparat med virkestoff")) {
+                      // PREPARAT-kravet er nå oppfylt – fjern «Velg preparat»-meldingen.
+                      if (errorLocal?.startsWith("Velg preparat før")) {
                         setErrorLocal(null);
                       }
-                    }
 
-                    const formulering = String((pick as any)?.formulering ?? "").trim();
-                    if (formulering && key) {
-                      setFormuleringByPreparatKey((prev) => ({
-                        ...prev,
-                        [String(key)]: formulering,
-                      }));
-                    }
-                    if (formulering && selected && templateHasFormuleringTokens(activeTemplateContent)) {
-                      const tokenIndices = getFormuleringTokenIndices(activeTemplateContent);
-                      if (tokenIndices.length > 0) {
-                        const normalizedKey = String(key ?? "").trim();
-                        const pickedCountBefore = (preparatRows as any[]).reduce((count, row) => {
-                          const rowKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
-                          return rowKey ? count + 1 : count;
-                        }, 0);
-                        const alreadyPicked = (preparatRows as any[]).some((row) => {
-                          const rowKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
-                          return rowKey && rowKey === normalizedKey;
-                        });
-                        const nextPickedCount = alreadyPicked ? pickedCountBefore : pickedCountBefore + 1;
-                        const autoEligibleIndices = tokenIndices.filter((idx) => idx === 0 || idx < nextPickedCount);
+                      // Hvis pick har virkestoff (FEST har vanligvis dette), lagre det for VIRKESTOFF-tokenet
+                      if (typeof pick !== "string") {
+                        const vRaw =
+                          (pick as any)?.virkestoff ??
+                          (pick as any)?.original?.virkestoff ??
+                          (pick as any)?.med?.virkestoff ??
+                          (pick as any)?.data?.virkestoff;
+                        const v = typeof vRaw === "string" ? vRaw.trim() : "";
+                        if (text && v) {
+                          setVirkestoffByKey((prev) => ({ ...prev, [String(key)]: v }));
 
-                        setFormuleringByIndex((prev) => {
-                          const next = { ...prev };
-                          const firstEmpty = autoEligibleIndices.find((idx) => !(next[idx] ?? "").trim());
-                          if (firstEmpty !== undefined) {
-                            next[firstEmpty] = formulering;
+                          if (errorLocal?.startsWith("Velg et preparat med virkestoff")) {
+                            setErrorLocal(null);
                           }
-                          return next;
-                        });
+                        }
 
-                        if (errorLocal?.startsWith("Fyll inn formulering")) {
-                          setErrorLocal(null);
+                        const formulering = String((pick as any)?.formulering ?? "").trim();
+                        if (formulering && key) {
+                          setFormuleringByPreparatKey((prev) => ({
+                            ...prev,
+                            [String(key)]: formulering,
+                          }));
+                        }
+                        if (formulering && selected && templateHasFormuleringTokens(activeTemplateContent)) {
+                          const tokenIndices = getFormuleringTokenIndices(activeTemplateContent);
+                          if (tokenIndices.length > 0) {
+                            const normalizedKey = String(key ?? "").trim();
+                            const pickedCountBefore = (preparatRows as any[]).reduce((count, row) => {
+                              const rowKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
+                              return rowKey ? count + 1 : count;
+                            }, 0);
+                            const alreadyPicked = (preparatRows as any[]).some((row) => {
+                              const rowKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
+                              return rowKey && rowKey === normalizedKey;
+                            });
+                            const nextPickedCount = alreadyPicked ? pickedCountBefore : pickedCountBefore + 1;
+                            const autoEligibleIndices = tokenIndices.filter((idx) => idx === 0 || idx < nextPickedCount);
+
+                            setFormuleringByIndex((prev) => {
+                              const next = { ...prev };
+                              const firstEmpty = autoEligibleIndices.find((idx) => !(next[idx] ?? "").trim());
+                              if (firstEmpty !== undefined) {
+                                next[firstEmpty] = formulering;
+                              }
+                              return next;
+                            });
+
+                            if (errorLocal?.startsWith("Fyll inn formulering")) {
+                              setErrorLocal(null);
+                            }
+                          }
                         }
                       }
-                    }
-                  }
 
-                  if (isEditing) {
-                    setDraftContent((prev) => replaceNextPreparatToken(prev, text));
-                  }
-                }}
-                onRemove={(id) => {
-                  const numericId = typeof id === "number" ? id : Number(id);
+                      if (isEditing) {
+                        setDraftContent((prev) => replaceNextPreparatToken(prev, text));
+                      }
+                    }}
+                    onRemove={(id) => {
+                      const numericId = typeof id === "number" ? id : Number(id);
 
-                  // Fjern evt lagret virkestoff knyttet til denne raden før vi fjerner raden
-                  const row = (preparatRows as any[]).find((r) => Number(r?.id) === numericId);
-                  const pickedKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
-                  if (pickedKey) {
-                    setVirkestoffByKey((prev) => {
-                      const next = { ...prev };
-                      delete next[pickedKey];
-                      return next;
-                    });
-                    setFormuleringByPreparatKey((prev) => {
-                      const next = { ...prev };
-                      delete next[pickedKey];
-                      return next;
-                    });
-                  }
+                      // Fjern evt lagret virkestoff knyttet til denne raden før vi fjerner raden
+                      const row = (preparatRows as any[]).find((r) => Number(r?.id) === numericId);
+                      const pickedKey = String(row?.pickedKey ?? row?.picked ?? "").trim();
+                      if (pickedKey) {
+                        setVirkestoffByKey((prev) => {
+                          const next = { ...prev };
+                          delete next[pickedKey];
+                          return next;
+                        });
+                        setFormuleringByPreparatKey((prev) => {
+                          const next = { ...prev };
+                          delete next[pickedKey];
+                          return next;
+                        });
+                      }
 
-                  removePreparatById(numericId);
-                }}
-              />
-            </Box>
+                      removePreparatById(numericId);
+                    }}
+                  />
+                </Box>
 
-          </Box>
-
-          <Box className={styles.mainScroll}>
-          {lockBeforeEdit && (
-            <Alert severity="warning" sx={{ mb: 1.25, mt: 2 }}>
-              Ny standardtekst kan ikke stå tom. Rediger eller slett før du kan fortsette.
-            </Alert>
-          )}
-
-          <StandardTekstContent
-            selected={selected}
-            loading={loading}
-            isAdmin={canManageStandardTekster}
-            isEditing={isEditing}
-            draftTitle={draftTitle}
-            draftCategory={draftCategory}
-            draftContent={draftContent}
-            saving={saving || deleting}
-            onDraftTitleChange={setDraftTitle}
-            onDraftCategoryChange={setDraftCategory}
-            onDraftContentChange={setDraftContent}
-            onCancel={cancelEdit}
-            onSave={saveEdit}
-            onStartEdit={startEdit}
-            onDelete={requestDelete}
-            deleting={deleting}
-            onCopy={copyBodyToClipboard}
-            previewNode={renderContentWithPreparatHighlight(
-              previewContent || "(Tom tekst)",
-              preparatRows.map((r) => r.picked),
-              {
-                enableSecondaryHighlight: templateUsesPreparat1(activeTemplateContent),
-                tallValues: (() => {
-                  const indices = getTallTokenIndices(activeTemplateContent);
-                  const arr: string[] = [];
-                  for (const i of indices) {
-                    arr[i] = (tallByIndex[i] ?? "").trim();
-                  }
-                  return arr;
-                })(),
-                klokkeslettDagValue: templateHasKlokkeslettDagToken(activeTemplateContent)
-                  ? formatClockTallValue(clockTime, clockDay)
-                  : "",
-                clock: {
-                  time: clockTime,
-                  day: clockDay,
-                  times: CLOCK_TALL_OPTIONS,
-                  phraseValue: DURING_DAY_VALUE,
-                  onPickTime: handleClockTimePick,
-                  onPickDay: handleClockDayPick,
-                },
-                datoValue: effectiveDato,
-                datoMndValue: formattedDatoMnd,
-                datoIso: normalizedDato
-                  ? `${normalizedDato.slice(4, 8)}-${normalizedDato.slice(2, 4)}-${normalizedDato.slice(0, 2)}`
-                  : "",
-                datoMndIso: normalizedDatoMnd
-                  ? `${normalizedDatoMnd.slice(2, 6)}-${normalizedDatoMnd.slice(0, 2)}`
-                  : "",
-                onDatoPick: handleDatoPicker,
-                onDatoMndPick: handleMonthPicker,
-                virkestoffValue: resolvedVirkestoff,
-                formuleringValues: (() => {
-                  const indices = getFormuleringTokenIndices(activeTemplateContent);
-                  const arr: string[] = [];
-                  for (const i of indices) {
-                    arr[i] = resolveFormuleringTokenValue(i, activeTemplateContent);
-                  }
-                  return arr;
-                })(),
-                // Fra den effektive malen: renderen teller ikke forekomster inne i
-                // bortvalgte setninger, så verdiene må telles på samme grunnlag.
-                formuleringInputValues: formuleringByIndex,
-                formuleringOptions: formuleringSuggestions,
-                onFormuleringChange: (idx, value) => {
-                  setFormuleringByIndex((prev) => ({ ...prev, [idx]: value }));
-                  if (errorLocal?.startsWith("Fyll inn formulering")) {
-                    setErrorLocal(null);
-                  }
-                },
-                formuleringOccurrenceValues: buildUnnumberedFormuleringOccurrenceValues(
-                  effectiveTemplateContent,
-                ),
-                doseringValues: (() => {
-                  const indices = getDoseringTokenIndices(activeTemplateContent);
-                  const arr: string[] = [];
-                  for (const i of indices) {
-                    arr[i] = doseringByIndex[i] ?? "";
-                  }
-                  return arr;
-                })(),
-                onDoseringChange: (idx, value) => {
-                  setDoseringByIndex((prev) => ({ ...prev, [idx]: value }));
-                  if (errorLocal?.startsWith("Fyll inn dosering før du kopierer teksten")) {
-                    setErrorLocal(null);
-                  }
-                },
-                fritekstValues: (() => {
-                  const indices = getFritekstTokenIndices(activeTemplateContent);
-                  const arr: string[] = [];
-                  for (const i of indices) {
-                    arr[i] = fritekstByIndex[i] ?? "";
-                  }
-                  return arr;
-                })(),
-                onFritekstChange: (idx, value) => {
-                  // Ingen filtrering av verdien – i motsetning til onTallChange,
-                  // som fjerner alt annet enn siffer.
-                  setFritekstByIndex((prev) => ({ ...prev, [idx]: value }));
-                  if (errorLocal?.startsWith("Fyll inn fritekstfeltet før du kopierer teksten")) {
-                    setErrorLocal(null);
-                  }
-                },
-                onTallChange: (idx, value) => {
-                  const nextValue = value.replace(/[^\d.,]/g, "");
-                  setTallByIndex((prev) => ({ ...prev, [idx]: nextValue }));
-                  if (
-                    errorLocal?.startsWith("Fyll inn feltet før du kopierer teksten") ||
-                    errorLocal?.startsWith("Tallfelt må inneholde kun tall")
-                  ) {
-                    setErrorLocal(null);
-                  }
-                },
-                altSelections: (() => {
-                  const count = getAltGroupCount(activeTemplateContent);
-                  return Array.from({ length: count }, (_, i) => altByIndex[i] ?? null);
-                })(),
-                onAltSelect: (occurrenceIdx, segmentIdx) => {
-                  setAltByIndex((prev) => ({ ...prev, [occurrenceIdx]: segmentIdx }));
-                  if (errorLocal?.startsWith("Velg alternativ før du kopierer teksten")) {
-                    setErrorLocal(null);
-                  }
-                },
-                optionalRemoved: (() => {
-                  const count = getOptionalGroupCount(activeTemplateContent);
-                  return Array.from({ length: count }, (_, i) => Boolean(optionalRemovedByIndex[i]));
-                })(),
-                onOptionalToggle: (occurrenceIdx) => {
-                  setOptionalRemovedByIndex((prev) => ({ ...prev, [occurrenceIdx]: !prev[occurrenceIdx] }));
-                },
-              },
-            )}
-            editorTools={
-              canManageStandardTekster ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFollowUpsOpen(true);
-                  }}
-                >
-                  Oppfølgingstekster
-                </Button>
-              ) : null
-            }
-            categoryOptions={categoryOptions}
-          />
-          </Box>
-
-          {!isEditing && (
-            <Box component="footer" className={styles.actionBar}>
-              {followUpsPreview}
-              <Box className={styles.actionButtons}>
-                {selected && (
-                  <Typography
-                    role="status"
-                    variant="caption"
-                    className={copyValidationError ? styles.statusMissing : styles.statusReady}
-                  >
-                    {copyValidationError ?? "Klar til kopiering"}
-                  </Typography>
-                )}
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  className={styles.clearButton}
-                  onClick={handleClearAll}
-                  title="Tøm preparater og felt (Escape)"
-                >
-                  Tøm
-                </Button>
-                <Button
-                  variant="contained"
-                  className={styles.copyButton}
-                  disabled={!selected || lockBeforeEdit}
-                  onClick={() => {
-                    // En gammel tekstmarkering skal ikke stoppe knappen.
-                    window.getSelection()?.removeAllRanges();
-                    void copyBodyToClipboard();
-                  }}
-                >
-                  Kopier tekst
-                </Button>
               </Box>
+
+              <Box className={styles.mainScroll}>
+              {lockBeforeEdit && (
+                <Alert severity="warning" sx={{ mb: 1.25, mt: 2 }}>
+                  Ny standardtekst kan ikke stå tom. Rediger eller slett før du kan fortsette.
+                </Alert>
+              )}
+
+              <StandardTekstContent
+                selected={selected}
+                loading={loading}
+                isAdmin={canManageStandardTekster}
+                isEditing={isEditing}
+                draftTitle={draftTitle}
+                draftCategory={draftCategory}
+                draftContent={draftContent}
+                saving={saving || deleting}
+                onDraftTitleChange={setDraftTitle}
+                onDraftCategoryChange={setDraftCategory}
+                onDraftContentChange={setDraftContent}
+                onCancel={cancelEdit}
+                onSave={saveEdit}
+                onStartEdit={startEdit}
+                onDelete={requestDelete}
+                deleting={deleting}
+                onCopy={copyBodyToClipboard}
+                previewNode={renderContentWithPreparatHighlight(
+                  previewContent || "(Tom tekst)",
+                  preparatRows.map((r) => r.picked),
+                  {
+                    enableSecondaryHighlight: templateUsesPreparat1(activeTemplateContent),
+                    tallValues: (() => {
+                      const indices = getTallTokenIndices(activeTemplateContent);
+                      const arr: string[] = [];
+                      for (const i of indices) {
+                        arr[i] = (tallByIndex[i] ?? "").trim();
+                      }
+                      return arr;
+                    })(),
+                    klokkeslettDagValue: templateHasKlokkeslettDagToken(activeTemplateContent)
+                      ? formatClockTallValue(clockTime, clockDay)
+                      : "",
+                    clock: {
+                      time: clockTime,
+                      day: clockDay,
+                      times: CLOCK_TALL_OPTIONS,
+                      phraseValue: DURING_DAY_VALUE,
+                      onPickTime: handleClockTimePick,
+                      onPickDay: handleClockDayPick,
+                    },
+                    datoValue: effectiveDato,
+                    datoMndValue: formattedDatoMnd,
+                    datoIso: normalizedDato
+                      ? `${normalizedDato.slice(4, 8)}-${normalizedDato.slice(2, 4)}-${normalizedDato.slice(0, 2)}`
+                      : "",
+                    datoMndIso: normalizedDatoMnd
+                      ? `${normalizedDatoMnd.slice(2, 6)}-${normalizedDatoMnd.slice(0, 2)}`
+                      : "",
+                    onDatoPick: handleDatoPicker,
+                    onDatoMndPick: handleMonthPicker,
+                    virkestoffValue: resolvedVirkestoff,
+                    formuleringValues: (() => {
+                      const indices = getFormuleringTokenIndices(activeTemplateContent);
+                      const arr: string[] = [];
+                      for (const i of indices) {
+                        arr[i] = resolveFormuleringTokenValue(i, activeTemplateContent);
+                      }
+                      return arr;
+                    })(),
+                    // Fra den effektive malen: renderen teller ikke forekomster inne i
+                    // bortvalgte setninger, så verdiene må telles på samme grunnlag.
+                    formuleringInputValues: formuleringByIndex,
+                    formuleringOptions: formuleringSuggestions,
+                    onFormuleringChange: (idx, value) => {
+                      setFormuleringByIndex((prev) => ({ ...prev, [idx]: value }));
+                      if (errorLocal?.startsWith("Fyll inn formulering")) {
+                        setErrorLocal(null);
+                      }
+                    },
+                    formuleringOccurrenceValues: buildUnnumberedFormuleringOccurrenceValues(
+                      effectiveTemplateContent,
+                    ),
+                    doseringValues: (() => {
+                      const indices = getDoseringTokenIndices(activeTemplateContent);
+                      const arr: string[] = [];
+                      for (const i of indices) {
+                        arr[i] = doseringByIndex[i] ?? "";
+                      }
+                      return arr;
+                    })(),
+                    onDoseringChange: (idx, value) => {
+                      setDoseringByIndex((prev) => ({ ...prev, [idx]: value }));
+                      if (errorLocal?.startsWith("Fyll inn dosering før du kopierer teksten")) {
+                        setErrorLocal(null);
+                      }
+                    },
+                    fritekstValues: (() => {
+                      const indices = getFritekstTokenIndices(activeTemplateContent);
+                      const arr: string[] = [];
+                      for (const i of indices) {
+                        arr[i] = fritekstByIndex[i] ?? "";
+                      }
+                      return arr;
+                    })(),
+                    onFritekstChange: (idx, value) => {
+                      // Ingen filtrering av verdien – i motsetning til onTallChange,
+                      // som fjerner alt annet enn siffer.
+                      setFritekstByIndex((prev) => ({ ...prev, [idx]: value }));
+                      if (errorLocal?.startsWith("Fyll inn fritekstfeltet før du kopierer teksten")) {
+                        setErrorLocal(null);
+                      }
+                    },
+                    onTallChange: (idx, value) => {
+                      const nextValue = value.replace(/[^\d.,]/g, "");
+                      setTallByIndex((prev) => ({ ...prev, [idx]: nextValue }));
+                      if (
+                        errorLocal?.startsWith("Fyll inn feltet før du kopierer teksten") ||
+                        errorLocal?.startsWith("Tallfelt må inneholde kun tall")
+                      ) {
+                        setErrorLocal(null);
+                      }
+                    },
+                    altSelections: (() => {
+                      const count = getAltGroupCount(activeTemplateContent);
+                      return Array.from({ length: count }, (_, i) => altByIndex[i] ?? null);
+                    })(),
+                    onAltSelect: (occurrenceIdx, segmentIdx) => {
+                      setAltByIndex((prev) => ({ ...prev, [occurrenceIdx]: segmentIdx }));
+                      if (errorLocal?.startsWith("Velg alternativ før du kopierer teksten")) {
+                        setErrorLocal(null);
+                      }
+                    },
+                    optionalRemoved: (() => {
+                      const count = getOptionalGroupCount(activeTemplateContent);
+                      return Array.from({ length: count }, (_, i) => Boolean(optionalRemovedByIndex[i]));
+                    })(),
+                    onOptionalToggle: (occurrenceIdx) => {
+                      setOptionalRemovedByIndex((prev) => ({ ...prev, [occurrenceIdx]: !prev[occurrenceIdx] }));
+                    },
+                  },
+                )}
+                editorTools={
+                  canManageStandardTekster ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFollowUpsOpen(true);
+                      }}
+                    >
+                      Oppfølgingstekster
+                    </Button>
+                  ) : null
+                }
+                categoryOptions={categoryOptions}
+              />
+              </Box>
+
+              {!isEditing && (
+                <Box component="footer" className={styles.actionBar}>
+                  <Box className={styles.actionButtons}>
+                    {selected && (
+                      <Typography
+                        role="status"
+                        variant="caption"
+                        className={copyValidationError ? styles.statusMissing : styles.statusReady}
+                      >
+                        {copyValidationError ?? "Klar til kopiering"}
+                      </Typography>
+                    )}
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      className={styles.clearButton}
+                      onClick={handleClearAll}
+                      title="Tøm preparater og felt (Escape)"
+                    >
+                      Tøm
+                    </Button>
+                    <Button
+                      variant="contained"
+                      className={styles.copyButton}
+                      disabled={!selected || lockBeforeEdit}
+                      onClick={() => {
+                        // En gammel tekstmarkering skal ikke stoppe knappen.
+                        window.getSelection()?.removeAllRanges();
+                        void copyBodyToClipboard();
+                      }}
+                    >
+                      Kopier tekst
+                    </Button>
+                  </Box>
+                </Box>
+              )}
             </Box>
-          )}
+
+            {!isEditing && (
+              <FollowUpPanel
+                origin={
+                  followUpOrigin
+                    ? { title: followUpOrigin.title, followUps: followUpOrigin.followUps ?? [] }
+                    : null
+                }
+                followUps={selected?.followUps ?? []}
+                replies={replyTexts}
+                selectedId={selected?.id ?? null}
+                onOpen={openFollowUp}
+                onBack={() => followUpOrigin && openFollowUp(followUpOrigin.id)}
+              />
+            )}
+          </Box>
         </Box>
       </Box>
 
