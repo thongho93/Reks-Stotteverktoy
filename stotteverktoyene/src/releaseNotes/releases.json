@@ -1,5 +1,32 @@
 [
   {
+    "id": "2026-11-29",
+    "date": "2026-11-29",
+    "summary": "Standardtekster har fått nytt oppsett, med tydeligere tekstliste og faste knapper nederst.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Nytt oppsett i Standardtekster",
+        "text": "Tekstlisten er ryddigere og viser hele titler. Preparatsøket står øverst, og teksten ruller for seg."
+      },
+      {
+        "type": "nytt",
+        "title": "Kopier tekst-knapp",
+        "text": "Nederst ligger Kopier tekst, Tøm og oppfølgingstekstene, og du ser hva som mangler før du kopierer. Du kan fortsatt klikke i teksten."
+      },
+      {
+        "type": "forbedret",
+        "title": "Formulering rett i teksten",
+        "text": "Velg eller skriv formulering direkte i feltet i teksten. Det egne feltet over teksten er borte."
+      },
+      {
+        "type": "forbedret",
+        "title": "Flere formuleringer fylles ut selv",
+        "text": "Blant annet enterotabletter og enterokapsler gjenkjennes nå fra preparatet. Nesespray, inhalasjon, krem, liniment og injeksjon blir «doser». Mikstur og sirup blir «ml»."
+      }
+    ]
+  },
+  {
     "id": "2026-11-21",
     "date": "2026-11-21",
     "summary": "Produktkortene i Næringsmidler er bygget om med faktaboks og faner.",

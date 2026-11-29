@@ -2,6 +2,7 @@ import type { ChangeEvent, KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { Box } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 
+import FormuleringTokenInput from "../components/FormuleringTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
 import { isReservedBraceToken, pakkeWordForValue } from "./preparat";
 
@@ -18,6 +19,11 @@ export function renderContentWithPreparatHighlight(
     formuleringValue?: string;
     formuleringValues?: string[];
     formuleringOccurrenceValues?: string[];
+    /** Det brukeren selv har valgt/skrevet per indeks, før bøying. */
+    formuleringInputValues?: Record<number, string>;
+    formuleringOptions?: string[];
+    /** Når satt kan FORMULERING velges eller skrives rett i teksten. */
+    onFormuleringChange?: (idx: number, value: string) => void;
     /** Når satt gjøres TALL-tokens til inline redigerbare input-felter i teksten. */
     onTallChange?: (idx: number, value: string) => void;
     doseringValues?: string[];
@@ -413,6 +419,32 @@ export function renderContentWithPreparatHighlight(
         : "0 1px 0 rgba(255, 255, 255, 0.26) inset, 0 1px 2px rgba(6, 78, 59, 0.2)",
   } as const;
 
+  // Inline FORMULERING-felt: samme farger som pillen, men som et faktisk input.
+  const inlineFormuleringInputSx = (base: object, filled: boolean) =>
+    ({
+      ...base,
+      borderStyle: filled ? "solid" : "dashed",
+      fontFamily: "inherit",
+      fontSize: "0.9em",
+      fontWeight: 650,
+      textAlign: "center",
+      appearance: "none",
+      outline: "none",
+      cursor: "text",
+      "&:focus": {
+        borderStyle: "solid",
+        boxShadow: (theme: Theme) =>
+          `0 0 0 2px ${theme.palette.mode === "dark" ? "rgba(148,163,184,0.55)" : "rgba(71,85,105,0.35)"}`,
+      },
+      "&::placeholder": {
+        color: "inherit",
+        fontFamily:
+          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace",
+        letterSpacing: "0.025em",
+        opacity: 0.85,
+      },
+    }) as const;
+
   const renderTokensInText = (t: string) => {
     if (!t) return t;
 
@@ -727,6 +759,21 @@ export function renderContentWithPreparatHighlight(
               : v
               ? pickedFormuleringSx
               : placeholderFormuleringSx;
+
+            if (opts?.onFormuleringChange) {
+              const onFormuleringChange = opts.onFormuleringChange;
+              return (
+                <FormuleringTokenInput
+                  key={i}
+                  label={tokenLabel}
+                  value={opts.formuleringInputValues?.[idx] ?? ""}
+                  resolvedValue={v}
+                  options={opts.formuleringOptions ?? []}
+                  onChange={(next) => onFormuleringChange(idx, next)}
+                  sx={inlineFormuleringInputSx(sx, Boolean(v))}
+                />
+              );
+            }
 
             return (
               <Box key={i} component="span" sx={sx}>

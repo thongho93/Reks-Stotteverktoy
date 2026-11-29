@@ -1,24 +1,18 @@
-import { useLayoutEffect, useRef, useState, useEffect, useMemo } from "react";
+import { useRef, useState, useEffect, useMemo } from "react";
 import {
   Box,
   Button,
   CircularProgress,
   Collapse,
-  Divider,
   FormControlLabel,
   InputAdornment,
-  List,
-  ListItemButton,
-  ListItemText,
-  Paper,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import AddIcon from "@mui/icons-material/Add";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
@@ -151,73 +145,6 @@ function getSearchRank(item: StandardTekst, rawQuery: string) {
   return 3;
 }
 
-// Component that shows a truncated title with ellipsis, and a tooltip on hover if truncated
-function TruncatedTitle({ title }: { title: string }) {
-  const textRef = useRef<HTMLSpanElement | null>(null);
-  const [isTruncated, setIsTruncated] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = textRef.current;
-    if (!el) return;
-
-    const measure = () => {
-      // If scrollWidth > clientWidth, the text is visually truncated (ellipsis)
-      setIsTruncated(el.scrollWidth > el.clientWidth);
-    };
-
-    measure();
-
-    const ro = new ResizeObserver(() => measure());
-    ro.observe(el);
-
-    return () => ro.disconnect();
-  }, [title]);
-
-  return (
-    <Tooltip
-      title={title}
-      placement="right"
-      arrow
-      disableHoverListener={!isTruncated}
-      slotProps={{
-        tooltip: {
-          sx: (theme) => ({
-            backgroundColor:
-              theme.palette.mode === "dark"
-                ? "rgba(230, 237, 250, 0.95)"
-                : "rgba(32, 32, 32, 0.95)",
-            color: theme.palette.mode === "dark" ? "#0f1622" : "#fff",
-            fontSize: 13,
-            boxShadow:
-              theme.palette.mode === "dark"
-                ? "0 8px 22px rgba(2,6,18,0.38)"
-                : "0 6px 18px rgba(0,0,0,0.45)",
-          }),
-        },
-        arrow: {
-          sx: (theme) => ({
-            color:
-              theme.palette.mode === "dark"
-                ? "rgba(230, 237, 250, 0.95)"
-                : "rgba(32, 32, 32, 0.95)",
-          }),
-        },
-      }}
-    >
-      <span
-        ref={textRef}
-        style={{
-          display: "block",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {title}
-      </span>
-    </Tooltip>
-  );
-}
 export default function StandardTekstSidebar({
   disabled = false,
   isAdmin,
@@ -564,8 +491,22 @@ export default function StandardTekstSidebar({
     }
   }, [selectedId, groupedByCategory, expandedHydrated, hiddenCategories]);
 
+  const hiddenCategoryNames = Object.keys(hiddenCategories)
+    .filter((k) => hiddenCategories[k])
+    .sort((a, b) => a.localeCompare(b, "nb"));
+
+  const endFavoriteDrag = () => {
+    setDraggingFavoriteId(null);
+    setFavoriteDropTarget(null);
+  };
+
+  const getDropPosition = (e: React.DragEvent<HTMLElement>): "before" | "after" => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+  };
+
   return (
-    <Paper className={styles.sidebar} sx={{ position: "relative" }}>
+    <Box component="nav" aria-label="Standardtekster" className={styles.listPanel}>
       {disabled && (
         <Box
           sx={{ position: "absolute", inset: 0, zIndex: 50 }}
@@ -579,148 +520,96 @@ export default function StandardTekstSidebar({
           }}
         />
       )}
-      <Box className={styles.sidebarHeader}>
-        {isAdmin && (
-          <Box className={styles.sidebarCreateRow}>
-            <Button
-              variant="contained"
-              size="small"
-              onClick={onCreate}
-              disabled={creating}
-              className={styles.pillButton}
-            >
-              {creating ? "Oppretter..." : "Ny standardtekst"}
-            </Button>
-          </Box>
-        )}
 
-        <Box className={styles.sidebarSearch}>
-          <TextField
-            fullWidth
-            size="small"
-            label="Søk i standardtekster"
-            value={search}
-            inputRef={searchInputRef}
-            onFocus={() => {
-              // Reset search each time the field is re-activated.
-              setSearch("");
-            }}
-            onChange={(e) => {
-              const value = e.target.value;
-              setSearch(value);
+      <Box className={styles.listHeader}>
+        <TextField
+          fullWidth
+          size="small"
+          label="Søk i standardtekster"
+          value={search}
+          inputRef={searchInputRef}
+          onFocus={() => {
+            // Reset search each time the field is re-activated.
+            setSearch("");
+          }}
+          onChange={(e) => {
+            const value = e.target.value;
+            setSearch(value);
 
-              if (value.length === 1) {
-                logUsage("search_standardtekster", {
-                  searchLen: value.length,
-                });
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                setSearch("");
-                // Keep initial autofocus behavior, but allow Escape to dismiss focus.
-                searchInputRef?.current?.blur();
-                (e.currentTarget as HTMLInputElement | null)?.blur?.();
-                return;
-              }
-
-              if (e.key !== "Enter") return;
-
-              const topMatch = sortedItems[0];
-              if (!topMatch) return;
-
+            if (value.length === 1) {
+              logUsage("search_standardtekster", {
+                searchLen: value.length,
+              });
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
               e.preventDefault();
-              selectStandardTekst(topMatch);
-            }}
-            disabled={disabled}
-            slotProps={{
-              input: {
-                endAdornment: search.trim() ? (
-                  <InputAdornment position="end">
-                    <Tooltip title="Tøm søk" placement="top" arrow>
-                      <span>
-                        <IconButton
-                          edge="end"
-                          size="small"
-                          aria-label="Tøm søk"
-                          onClick={() => setSearch("")}
-                          disabled={disabled}
-                        >
-                          <ClearIcon fontSize="small" />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  </InputAdornment>
-                ) : undefined,
-              },
-            }}
-          />
-        </Box>
+              e.stopPropagation();
+              setSearch("");
+              // Keep initial autofocus behavior, but allow Escape to dismiss focus.
+              searchInputRef?.current?.blur();
+              (e.currentTarget as HTMLInputElement | null)?.blur?.();
+              return;
+            }
 
-        <Box
-          sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 0.5 }}
-        >
-          <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
-            Kategorier
+            if (e.key !== "Enter") return;
+
+            const topMatch = sortedItems[0];
+            if (!topMatch) return;
+
+            e.preventDefault();
+            selectStandardTekst(topMatch);
+          }}
+          disabled={disabled}
+          slotProps={{
+            input: {
+              endAdornment: search.trim() ? (
+                <InputAdornment position="end">
+                  <Tooltip title="Tøm søk" placement="top" arrow>
+                    <span>
+                      <IconButton
+                        edge="end"
+                        size="small"
+                        aria-label="Tøm søk"
+                        onClick={() => setSearch("")}
+                        disabled={disabled}
+                      >
+                        <ClearIcon fontSize="small" />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                </InputAdornment>
+              ) : undefined,
+            },
+          }}
+        />
+
+        <Box className={styles.listTools}>
+          <Typography variant="caption" color="text.secondary">
+            {search.trim() ? (loading ? "Laster..." : `${sortedItems.length} treff`) : "Kategorier"}
           </Typography>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+          <Box sx={{ display: "flex", alignItems: "center" }}>
             <Tooltip title="Kollaps alle" placement="top" arrow>
               <span>
                 <IconButton
                   size="small"
+                  aria-label="Kollaps alle"
                   onClick={collapseAllCategories}
                   disabled={disabled || groupedByCategory.length === 0}
-                  sx={{
-                    border: "1px solid",
-                    borderColor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(165, 177, 198, 0.34)"
-                        : "rgba(15, 23, 42, 0.14)",
-                    borderRadius: 999,
-                    width: 30,
-                    height: 30,
-                    bgcolor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(24, 33, 46, 0.9)"
-                        : "rgba(255,255,255,0.9)",
-                    "&:hover": {
-                      bgcolor: "rgba(92, 170, 126, 0.16)",
-                      borderColor: "rgba(92, 170, 126, 0.42)",
-                    },
-                  }}
                 >
                   <UnfoldLessIcon fontSize="small" />
                 </IconButton>
               </span>
             </Tooltip>
-
             <Tooltip title="Ekspander alle" placement="top" arrow>
               <span>
                 <IconButton
                   size="small"
+                  aria-label="Ekspander alle"
                   onClick={expandAllCategories}
                   disabled={disabled || groupedByCategory.length === 0}
-                  sx={{
-                    border: "1px solid",
-                    borderColor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(165, 177, 198, 0.34)"
-                        : "rgba(15, 23, 42, 0.14)",
-                    borderRadius: 999,
-                    width: 30,
-                    height: 30,
-                    bgcolor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(24, 33, 46, 0.9)"
-                        : "rgba(255,255,255,0.9)",
-                    "&:hover": {
-                      bgcolor: "rgba(92, 170, 126, 0.16)",
-                      borderColor: "rgba(92, 170, 126, 0.42)",
-                    },
-                  }}
                 >
                   <UnfoldMoreIcon fontSize="small" />
                 </IconButton>
@@ -731,7 +620,7 @@ export default function StandardTekstSidebar({
 
         {isAdmin && (
           <FormControlLabel
-            sx={{ m: 0, mt: 0.25 }}
+            sx={{ m: 0 }}
             control={
               <PinkSwitch
                 checked={showInactive}
@@ -746,17 +635,9 @@ export default function StandardTekstSidebar({
             }
           />
         )}
-
-        {search.trim() && (
-          <Typography variant="subtitle2" color="text.secondary" className={styles.sidebarCount}>
-            {loading ? "Laster..." : `${sortedItems.length} treff`}
-          </Typography>
-        )}
       </Box>
 
-      <Divider className={styles.sidebarDivider} />
-
-      <Box className={styles.sidebarBody}>
+      <Box className={styles.listBody}>
         {loading ? (
           <Box className={styles.sidebarLoading}>
             <CircularProgress size={28} />
@@ -769,136 +650,71 @@ export default function StandardTekstSidebar({
           </Box>
         ) : (
           <>
-            <List dense disablePadding className={styles.sidebarList}>
-              {groupedByCategory.map((group) => {
-                const isHidden = !!hiddenCategories[group.category];
-                if (isHidden && !isSearching) return null;
+            {groupedByCategory.map((group) => {
+              const isHidden = !!hiddenCategories[group.category];
+              if (isHidden && !isSearching) return null;
 
-                const isExpanded = isSearching
-                  ? true
-                  : expandedCategories[group.category] !== false;
-                const isFirstGroup = groupedByCategory[0]?.category === group.category;
+              const isExpanded = isSearching ? true : expandedCategories[group.category] !== false;
 
-                return (
-                  <Box key={group.category}>
-                    <ListItemButton
+              return (
+                <Box key={group.category}>
+                  <Box className={styles.groupRow}>
+                    <button
+                      type="button"
+                      className={styles.groupToggle}
+                      aria-expanded={isExpanded}
                       onClick={() => toggleCategory(group.category)}
-                      sx={(theme) => ({
-                        py: 0.8,
-                        px: 1.25,
-                        mx: 1,
-                        mt: 0.35,
-                        borderRadius: 1.5,
-                        position: "sticky",
-                        top: 4,
-                        zIndex: 3,
-                        border: `1px solid ${alpha(theme.palette.divider, 0.65)}`,
-                        background: `linear-gradient(180deg, ${alpha(theme.palette.background.paper, 0.98)} 0%, ${alpha(theme.palette.background.default, 0.92)} 100%)`,
-                        boxShadow: `0 1px 3px ${alpha(theme.palette.common.black, 0.08)}`,
-                        borderTop: isFirstGroup ? `1px solid ${alpha(theme.palette.divider, 0.65)}` : undefined,
-                        ...(isHidden
-                          ? {
-                              opacity: 0.85,
-                            }
-                          : {}),
-                        "&::before": {
-                          content: '""',
-                          position: "absolute",
-                          inset: 0,
-                          background: "transparent",
-                          zIndex: -1,
-                        },
-                        "&:hover": {
-                          background: `linear-gradient(180deg, ${alpha(theme.palette.success.main, 0.1)} 0%, ${alpha(theme.palette.success.main, 0.06)} 100%)`,
-                          borderColor: alpha(theme.palette.success.main, 0.3),
-                        },
-                        "&:hover .hide-category-btn": { opacity: 1 },
-                        "&.Mui-selected .hide-category-btn": { opacity: 1 },
-                      })}
                     >
-                      <Box
+                      <span
                         aria-hidden
-                        sx={{
-                          width: 9,
-                          height: 24,
-                          borderRadius: 999,
-                          mr: 1,
-                          bgcolor: getCategoryMarkerColor(group.category, categoryColorMap),
-                          flexShrink: 0,
-                          boxShadow: (theme) =>
-                            `0 0 0 1px ${alpha(theme.palette.common.black, theme.palette.mode === "dark" ? 0.22 : 0.06)} inset`,
-                        }}
+                        className={styles.groupDot}
+                        style={{ background: getCategoryMarkerColor(group.category, categoryColorMap) }}
                       />
-                      <ListItemText
-                        primary={group.category}
-                        primaryTypographyProps={{
-                          variant: "body1",
-                          fontWeight: 700,
-                          noWrap: true,
-                        }}
-                      />
+                      <span className={styles.groupName}>{group.category}</span>
+                      <span aria-hidden className={styles.groupSign}>
+                        {isExpanded ? "−" : `+ ${group.items.length}`}
+                      </span>
+                    </button>
 
-                      {isHidden ? (
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ mr: 0.75, whiteSpace: "nowrap" }}
-                        >
-                          Skjult
-                        </Typography>
-                      ) : (
-                        group.category !== "Favoritter" && (
-                          <Tooltip title="Skjul kategori" placement="top" arrow>
-                            <IconButton
-                              className="hide-category-btn"
-                              size="small"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                hideCategory(group.category);
-                              }}
-                              sx={(theme) => ({
-                                mr: 0.5,
-                                opacity: 0,
-                                transition: "opacity 120ms ease",
-                                borderRadius: 999,
-                                "&:hover": {
-                                  bgcolor: alpha(theme.palette.error.main, 0.12),
-                                },
-                              })}
-                            >
-                              <VisibilityOffIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        )
-                      )}
+                    {isHidden ? (
+                      <Typography variant="caption" color="text.secondary" sx={{ mr: 1 }}>
+                        Skjult
+                      </Typography>
+                    ) : (
+                      group.category !== "Favoritter" && (
+                        <Tooltip title="Skjul kategori" placement="top" arrow>
+                          <IconButton
+                            size="small"
+                            className={styles.hoverAction}
+                            aria-label={`Skjul kategorien ${group.category}`}
+                            onClick={() => hideCategory(group.category)}
+                          >
+                            <VisibilityOffIcon sx={{ fontSize: 16 }} />
+                          </IconButton>
+                        </Tooltip>
+                      )
+                    )}
+                  </Box>
 
-                      <ExpandMoreIcon
-                        fontSize="small"
-                        sx={{
-                          transform: isExpanded ? "rotate(180deg)" : "rotate(0deg)",
-                          transition: "transform 120ms ease",
-                          opacity: 0.75,
-                        }}
-                      />
-                    </ListItemButton>
+                  <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                    <Box className={styles.groupItems}>
+                      {group.items.map((it) => {
+                        const isFavoritesGroup = group.category === "Favoritter" && !isSearching;
+                        const isFavorite = favorites.includes(it.id);
+                        const dropPosition =
+                          favoriteDropTarget?.id === it.id ? favoriteDropTarget.position : null;
 
-                    <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                      <List dense disablePadding>
-                        {group.items.map((it) => {
-                          const isFavoritesGroup = group.category === "Favoritter" && !isSearching;
-                          const isDragTarget = favoriteDropTarget?.id === it.id;
-                          const dropBefore = isDragTarget && favoriteDropTarget?.position === "before";
-                          const dropAfter = isDragTarget && favoriteDropTarget?.position === "after";
-                          const itemCategoryColor = getCategoryMarkerColor(
-                            (it.category ?? "").trim() || "Uten kategori",
-                            categoryColorMap,
-                          );
-                          return (
-                          <ListItemButton
+                        return (
+                          <div
                             key={it.id}
-                            selected={it.id === selectedId}
-                            onClick={() => selectStandardTekst(it)}
+                            className={[
+                              styles.listItem,
+                              it.id === selectedId ? styles.listItemSelected : "",
+                              dropPosition === "before" ? styles.listItemDropBefore : "",
+                              dropPosition === "after" ? styles.listItemDropAfter : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
                             draggable={isFavoritesGroup}
                             onDragStart={(e) => {
                               if (!isFavoritesGroup) return;
@@ -909,113 +725,33 @@ export default function StandardTekstSidebar({
                             onDragOver={(e) => {
                               if (!isFavoritesGroup || !draggingFavoriteId || draggingFavoriteId === it.id) return;
                               e.preventDefault();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const position: "before" | "after" =
-                                e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                              setFavoriteDropTarget({ id: it.id, position });
+                              setFavoriteDropTarget({ id: it.id, position: getDropPosition(e) });
                             }}
                             onDrop={(e) => {
                               if (!isFavoritesGroup || !draggingFavoriteId || draggingFavoriteId === it.id) return;
                               e.preventDefault();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const position: "before" | "after" =
-                                e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                              moveFavoriteTo(draggingFavoriteId, it.id, position);
-                              setDraggingFavoriteId(null);
-                              setFavoriteDropTarget(null);
+                              moveFavoriteTo(draggingFavoriteId, it.id, getDropPosition(e));
+                              endFavoriteDrag();
                             }}
-                            onDragEnd={() => {
-                              setDraggingFavoriteId(null);
-                              setFavoriteDropTarget(null);
-                            }}
-                            className={styles.sidebarItem}
-                            sx={(theme) => {
-                              const greenAccent =
-                                theme.palette.mode === "dark" ? "#8fdab5" : "#8ecfad";
-
-                              return {
-                                pl: 2.15,
-                                pr: 0.75,
-                                py: 0.55,
-                                position: "relative",
-                                border: `1px solid ${alpha(
-                                  itemCategoryColor,
-                                  theme.palette.mode === "dark" ? 0.58 : 0.34,
-                                )} !important`,
-                                backgroundColor: `${alpha(
-                                  itemCategoryColor,
-                                  theme.palette.mode === "dark" ? 0.18 : 0.1,
-                                )} !important`,
-                                transition:
-                                  "background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease",
-                                "&::before": {
-                                  content: '""',
-                                  position: "absolute",
-                                  left: 0,
-                                  top: 6,
-                                  bottom: 6,
-                                  width: 5,
-                                  borderRadius: "0 999px 999px 0",
-                                  backgroundColor: itemCategoryColor,
-                                  boxShadow: `0 0 0 1px ${alpha(theme.palette.common.black, 0.08)}`,
-                                },
-
-                                "&.Mui-selected": {
-                                  backgroundColor: `${alpha(
-                                    greenAccent,
-                                    theme.palette.mode === "dark" ? 0.28 : 0.16,
-                                  )} !important`,
-                                  borderColor: `${alpha(greenAccent, 0.72)} !important`,
-                                  boxShadow: `0 2px 8px ${alpha(greenAccent, 0.28)}`,
-                                },
-
-                                "&.Mui-selected:hover": {
-                                  backgroundColor: `${alpha(
-                                    greenAccent,
-                                    theme.palette.mode === "dark" ? 0.34 : 0.2,
-                                  )} !important`,
-                                },
-
-                                "&:hover": {
-                                  backgroundColor: `${alpha(
-                                    greenAccent,
-                                    theme.palette.mode === "dark" ? 0.22 : 0.12,
-                                  )} !important`,
-                                  borderColor: `${alpha(greenAccent, 0.66)} !important`,
-                                  transform: "translateX(1px)",
-                                },
-                                ...(dropBefore
-                                  ? {
-                                      boxShadow: `inset 0 2px 0 ${alpha(itemCategoryColor, 0.9)}`,
-                                    }
-                                  : {}),
-                                ...(dropAfter
-                                  ? {
-                                      boxShadow: `inset 0 -2px 0 ${alpha(itemCategoryColor, 0.9)}`,
-                                    }
-                                  : {}),
-                              };
-                            }}
+                            onDragEnd={endFavoriteDrag}
                           >
-                            <ListItemText
-                              primary={<TruncatedTitle title={it.title} />}
-                              secondary={it.isActive === false ? "Deaktivert" : undefined}
-                            />
+                            <button
+                              type="button"
+                              className={styles.listItemTitle}
+                              aria-current={it.id === selectedId ? "true" : undefined}
+                              onClick={() => selectStandardTekst(it)}
+                            >
+                              {it.title}
+                              {it.isActive === false && (
+                                <span className={styles.listItemMeta}>Deaktivert</span>
+                              )}
+                            </button>
 
                             {isFavoritesGroup ? (
                               <Tooltip title="Dra for å endre rekkefølge" placement="top" arrow>
-                                <Box
-                                  aria-hidden
-                                  sx={(theme) => ({
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    mr: 0.25,
-                                    color: alpha(theme.palette.text.primary, 0.5),
-                                    cursor: "grab",
-                                  })}
-                                >
-                                  <DragIndicatorIcon fontSize="small" />
-                                </Box>
+                                <span aria-hidden className={`${styles.hoverAction} ${styles.dragHandle}`}>
+                                  <DragIndicatorIcon sx={{ fontSize: 16 }} />
+                                </span>
                               </Tooltip>
                             ) : null}
 
@@ -1025,13 +761,14 @@ export default function StandardTekstSidebar({
                                 placement="top"
                                 arrow
                               >
-                                <span>
+                                <span className={styles.hoverAction}>
                                   <IconButton
                                     size="small"
-                                    edge="end"
+                                    aria-label={
+                                      it.isActive === false ? `Reaktiver ${it.title}` : `Deaktiver ${it.title}`
+                                    }
                                     disabled={activatingId === it.id}
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
+                                    onClick={async () => {
                                       const nextActive = it.isActive === false;
                                       try {
                                         setActivatingId(it.id);
@@ -1042,9 +779,9 @@ export default function StandardTekstSidebar({
                                     }}
                                   >
                                     {it.isActive === false ? (
-                                      <VisibilityIcon fontSize="small" />
+                                      <VisibilityIcon sx={{ fontSize: 16 }} />
                                     ) : (
-                                      <VisibilityOffIcon fontSize="small" />
+                                      <VisibilityOffIcon sx={{ fontSize: 16 }} />
                                     )}
                                   </IconButton>
                                 </span>
@@ -1053,95 +790,70 @@ export default function StandardTekstSidebar({
 
                             <IconButton
                               size="small"
-                              edge="end"
                               aria-label={
-                                favorites.includes(it.id)
+                                isFavorite
                                   ? `Fjern ${it.title} fra favoritter`
                                   : `Legg ${it.title} til favoritter`
                               }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavorite(it.id);
-                              }}
-                              sx={(theme) => ({
-                                borderRadius: 999,
-                                "&:hover": {
-                                  bgcolor: alpha(theme.palette.warning.main, 0.16),
-                                },
-                              })}
+                              onClick={() => toggleFavorite(it.id)}
+                              sx={{ flexShrink: 0 }}
                             >
-                              {favorites.includes(it.id) ? (
+                              {isFavorite ? (
                                 <StarIcon fontSize="small" color="warning" />
                               ) : (
-                                <StarBorderIcon fontSize="small" />
+                                <StarBorderIcon fontSize="small" sx={{ opacity: 0.6 }} />
                               )}
                             </IconButton>
-                          </ListItemButton>
-                        )})}
-                      </List>
-                    </Collapse>
-
-                    <Divider sx={{ opacity: 0.35, display: isExpanded ? "block" : "none" }} />
-                  </Box>
-                );
-              })}
-            </List>
-
-            {(() => {
-              const hidden = Object.keys(hiddenCategories).filter((k) => hiddenCategories[k]);
-              if (hidden.length === 0) return null;
-
-              return (
-                <Box sx={{ px: 1.25, py: 1 }}>
-                  <Divider sx={{ mb: 1, opacity: 0.35 }} />
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: "block", mb: 0.5 }}
-                  >
-                    Skjulte kategorier
-                  </Typography>
-                  <List dense disablePadding>
-                    {hidden
-                      .slice()
-                      .sort((a, b) => a.localeCompare(b, "nb"))
-                      .map((cat) => (
-                        <ListItemButton
-                          key={cat}
-                          onClick={() => showCategory(cat)}
-                          sx={{
-                            py: 0.5,
-                            px: 1,
-                            borderRadius: 1,
-                          }}
-                        >
-                          <Box
-                            aria-hidden
-                            sx={{
-                              width: 8,
-                              height: 18,
-                              borderRadius: 1,
-                              mr: 1,
-                              bgcolor: getCategoryMarkerColor(cat, categoryColorMap),
-                              flexShrink: 0,
-                            }}
-                          />
-                          <ListItemText
-                            primary={cat}
-                            primaryTypographyProps={{
-                              variant: "body2",
-                              noWrap: true,
-                            }}
-                          />
-                        </ListItemButton>
-                      ))}
-                  </List>
+                          </div>
+                        );
+                      })}
+                    </Box>
+                  </Collapse>
                 </Box>
               );
-            })()}
+            })}
+
+            {hiddenCategoryNames.length > 0 && (
+              <Box className={styles.hiddenCategories}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 1.25 }}>
+                  Skjulte kategorier
+                </Typography>
+                {hiddenCategoryNames.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={styles.groupToggle}
+                    onClick={() => showCategory(cat)}
+                  >
+                    <span
+                      aria-hidden
+                      className={styles.groupDot}
+                      style={{ background: getCategoryMarkerColor(cat, categoryColorMap) }}
+                    />
+                    <span className={styles.hiddenName}>{cat}</span>
+                  </button>
+                ))}
+              </Box>
+            )}
           </>
         )}
       </Box>
-    </Paper>
+
+      {isAdmin && (
+        <Box className={styles.listFooter}>
+          <Button
+            fullWidth
+            variant="outlined"
+            color="inherit"
+            startIcon={<AddIcon />}
+            onClick={onCreate}
+            disabled={creating}
+            className={styles.newTextButton}
+          >
+            {creating ? "Oppretter..." : "Ny standardtekst"}
+          </Button>
+        </Box>
+      )}
+    </Box>
   );
 }

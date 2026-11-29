@@ -1,13 +1,10 @@
 import {
   Box,
-  Button,
   Chip,
-  Paper,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
-import ClearAllIcon from "@mui/icons-material/ClearAll";
 import { useTheme } from "@mui/material/styles";
 import MedicationSearch from "../../fest/components/MedicationSearch";
 import styles from "../../../styles/standardTekstPage.module.css";
@@ -37,7 +34,6 @@ type Props = {
   onAutoPasteNumericClipboardChange?: (value: boolean) => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onPickText: (pick: string | PickPayload) => void;
-  onClear: () => void;
   onRemove: (id: PreparatRowId) => void;
 };
 
@@ -67,15 +63,13 @@ export default function PreparatPanel({
   onAutoPasteNumericClipboardChange,
   inputRef,
   onPickText,
-  onClear,
   onRemove,
 }: Props) {
   const theme = useTheme();
-  const hasPicked = preparatRows.some((r) => r.picked);
 
   return (
     <Box>
-      <Paper className={styles.preparatPaper}>
+      <Box className={styles.preparatBar}>
         <Stack
           direction="row"
           spacing={1}
@@ -235,23 +229,6 @@ export default function PreparatPanel({
           />
         </Box>
 
-        <Button
-          variant="outlined"
-          className={styles.preparatClearButton}
-          sx={{
-            boxSizing: "border-box",
-            alignSelf: "flex-start",
-            flexShrink: 0,
-            whiteSpace: "nowrap",
-          }}
-          onClick={onClear}
-          disabled={!hasPicked}
-          startIcon={<ClearAllIcon fontSize="small" />}
-          title="Tøm alle (Escape når fokus er i preparatfeltet)"
-        >
-          Tøm
-        </Button>
-
         </Stack>
 
         <Box className={styles.preparatToggleRow}>
@@ -290,7 +267,7 @@ export default function PreparatPanel({
                 sx={(theme) => ({
                   display: "flex",
                   alignItems: "center",
-                  width: "100%",
+                  font: "inherit",
                   gap: "6px",
                   px: "10px",
                   py: "5px",
@@ -401,7 +378,7 @@ export default function PreparatPanel({
             ))}
         </Box>
 
-      </Paper>
+      </Box>
     </Box>
   );
 }

@@ -46,9 +46,9 @@ type Props = {
 
   editorTools?: ReactNode;
   belowContent?: ReactNode;
-  headerRight?: ReactNode;
 
   previewNode: ReactNode;
+  inputControls?: ReactNode;
   categoryOptions?: string[];
 };
 
@@ -74,8 +74,8 @@ export default function StandardTekstContent({
   onCopy,
   editorTools,
   belowContent,
-  headerRight,
   previewNode,
+  inputControls,
   categoryOptions = [],
 }: Props) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -283,19 +283,60 @@ export default function StandardTekstContent({
   } as const;
 
   return (
-    <Paper
-      sx={{ position: "relative" }}
-      onClick={selected && !isEditing && !lockBeforeEdit ? handleCopy : undefined}
-      className={
-        [
-          styles.contentPaper,
-          !selected ? styles.contentPaperEmpty : "",
-          selected && !isEditing ? styles.contentPaperCopy : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
-      }
-    >
+    <Box component="article" className={styles.document}>
+      {selected && (
+        <Box className={styles.documentHeader}>
+          <Typography variant="h2" component="h1" className={styles.title}>
+            {selected.title}
+          </Typography>
+
+          {isAdmin && !isEditing && (
+            <Box display="flex" gap={1} flexShrink={0}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={onStartEdit}
+                className={styles.pillButton}
+              >
+                Rediger
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                color="error"
+                onClick={onDelete}
+                className={styles.pillButton}
+                disabled={saving || deleting}
+              >
+                Slett
+              </Button>
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {isAdmin && isEditing && selected && (
+        <Typography variant="body2" color="text.secondary" className={styles.category}>
+          {selected.category}
+        </Typography>
+      )}
+
+      {inputControls}
+
+      <Paper
+        sx={{ position: "relative" }}
+        onClick={selected && !isEditing && !lockBeforeEdit ? handleCopy : undefined}
+        className={
+          [
+            styles.contentPaper,
+            !selected ? styles.contentPaperEmpty : "",
+            selected && !isEditing ? styles.contentPaperCopy : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        }
+      >
       {!selected && !loading && (
         <Box className={styles.emptyState}>
           <Typography
@@ -336,21 +377,6 @@ export default function StandardTekstContent({
               }}
             />
           ) : null}
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: "20px", minHeight: 0 }}>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography
-                variant="h2"
-                className={`${styles.title} ${styles.titleNoFollowUps}`}
-              >
-                {selected.title}
-              </Typography>
-
-              {isAdmin && isEditing && (
-                <Typography variant="body2" color="text.secondary" className={styles.category}>
-                  {selected.category}
-                </Typography>
-              )}
-
           {isEditing ? (
             <>
               <Stack spacing={2}>
@@ -677,87 +703,17 @@ export default function StandardTekstContent({
                 {previewNode}
               </Typography>
               {belowContent}
-
-              {(selected.updatedAt || isAdmin) && (
-                <Box className={styles.editRowBottom} sx={{ position: "relative", zIndex: 2 }}>
-                  <Typography variant="caption" className={styles.metaText}>
-                    {selected.updatedAt
-                      ? `Sist oppdatert${selected.updatedByName ? ` av ${selected.updatedByName}` : ""}: ${selected.updatedAt.toLocaleDateString("nb-NO")}`
-                      : ""}
-                  </Typography>
-
-                  {isAdmin && (
-                    <Box display="flex" gap={1}>
-                      <Button
-                        variant="contained"
-                        size="small"
-                        color="primary"
-                        sx={{ color: "primary.contrastText" }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onStartEdit();
-                        }}
-                        className={styles.pillButton}
-                      >
-                        Rediger
-                      </Button>
-
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        color="error"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDelete();
-                        }}
-                        className={styles.pillButton}
-                        disabled={saving || deleting}
-                      >
-                        Slett
-                      </Button>
-                    </Box>
-                  )}
-                </Box>
-              )}
             </>
           )}
-            </Box>
-
-            {!isEditing && headerRight ? (
-              <Box
-                onClick={(e) => e.stopPropagation()}
-                sx={(theme) => ({
-                  flexShrink: 0,
-                  width: 158,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "5px",
-                  borderLeft: `1px solid ${theme.palette.mode === "dark" ? "rgba(92,170,126,0.18)" : "rgba(92,170,126,0.22)"}`,
-                  pl: "16px",
-                  ml: "4px",
-                  pt: "2px",
-                })}
-              >
-                <Typography
-                  variant="caption"
-                  sx={(theme) => ({
-                    fontWeight: 600,
-                    fontSize: "0.7rem",
-                    letterSpacing: "0.06em",
-                    textTransform: "uppercase",
-                    color: theme.palette.mode === "dark" ? "rgba(165,177,198,0.5)" : "rgba(100,116,139,0.7)",
-                    mb: "2px",
-                    display: "block",
-                  })}
-                >
-                  Oppfølging
-                </Typography>
-                {headerRight}
-              </Box>
-            ) : null}
-          </Box>
         </>
       )}
-    </Paper>
+      </Paper>
+
+      {selected && !isEditing && selected.updatedAt && (
+        <Typography variant="caption" className={styles.metaText}>
+          {`Sist oppdatert${selected.updatedByName ? ` av ${selected.updatedByName}` : ""}: ${selected.updatedAt.toLocaleDateString("nb-NO")}`}
+        </Typography>
+      )}
+    </Box>
   );
 }
