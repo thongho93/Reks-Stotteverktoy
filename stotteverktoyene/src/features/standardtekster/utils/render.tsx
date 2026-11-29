@@ -2,6 +2,7 @@ import type { ChangeEvent, KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { Box } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 
+import DateTokenInput from "../components/DateTokenInput";
 import FormuleringTokenInput from "../components/FormuleringTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
 import { isReservedBraceToken, pakkeWordForValue } from "./preparat";
@@ -14,6 +15,12 @@ export function renderContentWithPreparatHighlight(
     tallValues?: string[];
     datoValue?: string;
     datoMndValue?: string;
+    /** yyyy-mm-dd og yyyy-mm for velgerne i DATO-/DATO_MND-tokenet. */
+    datoIso?: string;
+    datoMndIso?: string;
+    /** Når satt velges dato og måned rett på tokenet i teksten. */
+    onDatoPick?: (iso: string) => void;
+    onDatoMndPick?: (iso: string) => void;
     klokkeslettDagValue?: string;
     virkestoffValue?: string;
     formuleringValue?: string;
@@ -316,6 +323,19 @@ export function renderContentWithPreparatHighlight(
     borderColor: (theme: Theme) =>
       theme.palette.mode === "dark" ? "rgba(244, 114, 182, 0.8)" : "rgba(219, 39, 119, 0.45)",
   } as const;
+
+  // DATO-token som kan klikkes: samme pille, heltrukket kant når den er utfylt.
+  const dateButtonSx = (filled: boolean) =>
+    ({
+      ...placeholderDatoSx,
+      borderStyle: filled ? "solid" : "dashed",
+      fontFamily: filled ? "inherit" : placeholderDatoSx.fontFamily,
+      cursor: "pointer",
+      "&:focus-visible": {
+        outline: "2px solid currentColor",
+        outlineOffset: "1px",
+      },
+    }) as const;
 
   const placeholderVirkestoffSx = {
     ...tokenPlaceholderSx,
@@ -707,6 +727,19 @@ export function renderContentWithPreparatHighlight(
             const v = (opts?.datoMndValue ?? "").trim();
             const label = v || "DATO_MND";
 
+            if (opts?.onDatoMndPick) {
+              return (
+                <DateTokenInput
+                  key={i}
+                  label="DATO_MND"
+                  value={v}
+                  monthIso={opts.datoMndIso ?? ""}
+                  onPickMonth={opts.onDatoMndPick}
+                  sx={dateButtonSx(Boolean(v))}
+                />
+              );
+            }
+
             return (
               <Box key={i} component="span" sx={placeholderDatoSx}>
                 {label}
@@ -787,6 +820,21 @@ export function renderContentWithPreparatHighlight(
           if (datoMatch) {
             const v = (opts?.datoValue ?? "").trim();
             const label = v || "DATO";
+
+            if (opts?.onDatoPick && opts.onDatoMndPick) {
+              return (
+                <DateTokenInput
+                  key={i}
+                  label="DATO"
+                  value={v}
+                  dateIso={opts.datoIso ?? ""}
+                  monthIso={opts.datoMndIso ?? ""}
+                  onPickDate={opts.onDatoPick}
+                  onPickMonth={opts.onDatoMndPick}
+                  sx={dateButtonSx(Boolean(v))}
+                />
+              );
+            }
 
             return (
               <Box key={i} component="span" sx={placeholderDatoSx}>

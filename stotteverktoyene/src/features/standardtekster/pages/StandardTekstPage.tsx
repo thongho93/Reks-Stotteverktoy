@@ -48,6 +48,8 @@ import {
   replacePakkeTokens,
   replaceTallTokenByIndex,
   templateHasAltToken,
+  replaceDatoMndTokens,
+  replaceDatoTokens,
   templateHasDatoMndToken,
   templateHasDatoToken,
   templateHasDoseringToken,
@@ -509,8 +511,6 @@ export default function StandardTekstPage() {
   const preparatSectionRef = useRef<HTMLDivElement | null>(null);
   const preparatSearchInputRef = useRef<HTMLInputElement | null>(null);
   const standardTekstSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const datoPickerInputRef = useRef<HTMLInputElement | null>(null);
-  const datoMndPickerInputRef = useRef<HTMLInputElement | null>(null);
   const preserveInputsOnNextSelectRef = useRef(false);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -1174,24 +1174,20 @@ export default function StandardTekstPage() {
     }
   };
 
-  const openDatoMndPicker = useCallback(() => {
-    const input = datoMndPickerInputRef.current;
-    if (!input) return;
-
-    try {
-      const withPicker = input as HTMLInputElement & { showPicker?: () => void };
-      if (typeof withPicker.showPicker === "function") {
-        withPicker.showPicker();
-      } else {
-        // Fallback for browsers without showPicker support
-        input.click();
-      }
-    } catch {
-      // showPicker is not supported in all browsers
+  const handleMonthPicker = (iso: string) => {
+    if (!iso) {
+      setDatoInput("");
+      return;
     }
+    const m = iso.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return;
+    const [, yyyy, mm] = m;
+    setDatoInput(`${mm}.${yyyy}`);
 
-    input.focus();
-  }, []);
+    if (errorLocal?.startsWith("Fyll inn dato") || errorLocal?.startsWith("Fyll inn måned/år")) {
+      setErrorLocal(null);
+    }
+  };
 
   // Preview content with preparats and tall
   const previewContent = useMemo(() => {
@@ -2055,6 +2051,14 @@ export default function StandardTekstPage() {
       }
     }
 
+    // Uten dette havner råtokenet DATO / DATO_MND i meldingen til kunden.
+    if (templateHasDatoToken(validationContent) && !effectiveDato) {
+      return "Fyll inn dato før du kopierer teksten.";
+    }
+    if (templateHasDatoMndToken(validationContent) && !formattedDatoMnd) {
+      return "Fyll inn måned/år før du kopierer teksten.";
+    }
+
     if (templateHasKlokkeslettDagToken(validationContent)) {
       const clockLabel = formatClockTallValue(clockTime, clockDay).trim();
       if (!clockLabel) {
@@ -2187,10 +2191,10 @@ export default function StandardTekstPage() {
 
     // Apply date replacements afterwards
     if (effectiveDato) {
-      text = text.replace(/\bDATO\b/g, effectiveDato);
+      text = replaceDatoTokens(text, effectiveDato);
     }
     if (formattedDatoMnd) {
-      text = text.replace(/\bDATOMND\b/g, formattedDatoMnd);
+      text = replaceDatoMndTokens(text, formattedDatoMnd);
     }
 
     if (templateHasKlokkeslettDagToken(selectedContent)) {
@@ -2512,13 +2516,11 @@ export default function StandardTekstPage() {
     }
   };
 
-  // Felt som ikke fylles ut inne i teksten (klokkeslett og dato).
-  // TALL, DOSERING, FRITEKST og FORMULERING fylles inline i teksten (se previewNode).
+  // Klokkeslett er det eneste feltet som ikke fylles ut inne i teksten.
+  // TALL, DOSERING, FRITEKST, FORMULERING og DATO fylles inline i teksten (se previewNode).
   const inputControls =
     selected &&
-    (templateHasKlokkeslettDagToken(activeTemplateContent) ||
-      templateHasDatoToken(activeTemplateContent) ||
-      templateHasDatoMndToken(activeTemplateContent)) && (
+    templateHasKlokkeslettDagToken(activeTemplateContent) && (
       <Box
         sx={{
           display: "grid",
@@ -2662,80 +2664,6 @@ export default function StandardTekstPage() {
             })()}
           </Paper>
         )}
-
-        {(templateHasDatoToken(activeTemplateContent) ||
-          templateHasDatoMndToken(activeTemplateContent)) && (
-          <Paper
-            className={styles.inputControlCard}
-            elevation={0}
-            sx={{
-              order: 1,
-              p: 1,
-            }}
-          >
-            <Box
-              sx={{
-                display: "grid",
-                gap: 1,
-                gridTemplateColumns: { xs: "1fr", sm: "170px 170px" },
-                alignItems: "start",
-              }}
-            >
-              <TextField
-                label="Velg dato"
-                type="date"
-                size="small"
-                inputRef={datoPickerInputRef}
-                value={
-                  normalizedDato
-                    ? `${normalizedDato.slice(4, 8)}-${normalizedDato.slice(
-                        2,
-                        4,
-                      )}-${normalizedDato.slice(0, 2)}`
-                    : ""
-                }
-                onChange={(e) => handleDatoPicker(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-              />
-              <TextField
-                label="Velg måned"
-                type="month"
-                size="small"
-                inputRef={datoMndPickerInputRef}
-                onMouseDown={openDatoMndPicker}
-                onClick={openDatoMndPicker}
-                onKeyDown={(e) => {
-                  // Month picker should be mouse-driven; keep Tab navigation intact.
-                  if (e.key !== "Tab") e.preventDefault();
-                }}
-                value={
-                  formattedDatoMnd
-                    ? `${formattedDatoMnd.slice(3, 7)}-${formattedDatoMnd.slice(0, 2)}`
-                    : ""
-                }
-                onChange={(e) => {
-                  const iso = e.target.value; // YYYY-MM
-                  if (!iso) {
-                    setDatoInput("");
-                    return;
-                  }
-                  const m = (iso ?? "").match(/^(\d{4})-(\d{2})$/);
-                  if (!m) return;
-                  const [, yyyy, mm] = m;
-                  setDatoInput(`${mm}.${yyyy}`);
-
-                  if (
-                    errorLocal?.startsWith("Fyll inn dato") ||
-                    errorLocal?.startsWith("Fyll inn måned/år")
-                  ) {
-                    setErrorLocal(null);
-                  }
-                }}
-                InputLabelProps={{ shrink: true }}
-              />
-            </Box>
-          </Paper>
-        )}
       </Box>
     );
 
@@ -2771,7 +2699,7 @@ export default function StandardTekstPage() {
             <li>Søk i listen til venstre og velg en standardtekst. Trykk Enter i søkefeltet for å åpne øverste treff.</li>
             <li>Bruk stjernen for å lagre standardtekster som favoritter.</li>
             <li>Bruk "Søk etter preparat" for å sette inn PREPARAT automatisk. Du kan søke på navn eller varenummer.</li>
-            <li>Hvis teksten har egne felt, fyll inn tall, dato, formulering eller klokkeslett før du kopierer. Formulering velges eller skrives rett i teksten.</li>
+            <li>Hvis teksten har egne felt, fyll inn tall, dato, formulering eller klokkeslett før du kopierer. Dato og formulering velges rett i teksten.</li>
             <li>Klokkeslettfelt bruker faste valg og foreslår automatisk i dag eller i morgen ut fra lokal tid.</li>
             <li>Velg om produsent og pakningsstørrelse skal tas med i preparatteksten via bryterne under preparatsøket.</li>
             <li>Trykk «Kopier tekst» eller klikk i teksten for å kopiere. Hvis "Tøm etter kopiering" er på, nullstilles feltene automatisk etterpå.</li>
@@ -3010,6 +2938,14 @@ export default function StandardTekstPage() {
                   : "",
                 datoValue: effectiveDato,
                 datoMndValue: formattedDatoMnd,
+                datoIso: normalizedDato
+                  ? `${normalizedDato.slice(4, 8)}-${normalizedDato.slice(2, 4)}-${normalizedDato.slice(0, 2)}`
+                  : "",
+                datoMndIso: normalizedDatoMnd
+                  ? `${normalizedDatoMnd.slice(2, 6)}-${normalizedDatoMnd.slice(0, 2)}`
+                  : "",
+                onDatoPick: handleDatoPicker,
+                onDatoMndPick: handleMonthPicker,
                 virkestoffValue: resolvedVirkestoff,
                 formuleringValues: (() => {
                   const indices = getFormuleringTokenIndices(activeTemplateContent);
