@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Box } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
+import StarIcon from "@mui/icons-material/Star";
+import StarBorderIcon from "@mui/icons-material/StarBorder";
 import type { StandardTekst, StandardTekstFollowUp } from "../types";
 import styles from "../../../styles/standardTekstPage.module.css";
 
@@ -13,6 +15,9 @@ type Props = {
   followUps: StandardTekstFollowUp[];
   /** Aktive tekster i REPLY_CATEGORY. */
   replies: StandardTekst[];
+  /** Samme favoritter som i tekstlisten, i brukerens rekkefølge. */
+  favorites: string[];
+  onToggleFavorite: (id: string) => void;
   selectedId: string | null;
   onOpen: (id: string) => void;
   onBack: () => void;
@@ -31,6 +36,8 @@ export default function FollowUpPanel({
   origin,
   followUps,
   replies,
+  favorites,
+  onToggleFavorite,
   selectedId,
   onOpen,
   onBack,
@@ -56,6 +63,12 @@ export default function FollowUpPanel({
       ]
     : sorted;
 
+  const favoriteMatches = matches
+    .filter((r) => favorites.includes(r.id))
+    .sort((a, b) => favorites.indexOf(a.id) - favorites.indexOf(b.id));
+  const otherMatches = matches.filter((r) => !favorites.includes(r.id));
+  const firstMatch = favoriteMatches[0] ?? otherMatches[0];
+
   const renderItem = (id: string, label: string, title?: string) => (
     <li key={id}>
       <button
@@ -69,6 +82,42 @@ export default function FollowUpPanel({
       </button>
     </li>
   );
+
+  const renderReply = (reply: StandardTekst) => {
+    const label = shortTitle(reply.title);
+    const isFavorite = favorites.includes(reply.id);
+    const current = reply.id === selectedId;
+    return (
+      <li
+        key={reply.id}
+        className={`${styles.replyRow} ${current ? styles.followItemCurrent : ""}`}
+      >
+        <button
+          type="button"
+          title={reply.title}
+          className={styles.followItem}
+          aria-current={current ? "true" : undefined}
+          onClick={() => onOpen(reply.id)}
+        >
+          {label}
+        </button>
+        <IconButton
+          size="small"
+          className={isFavorite ? undefined : styles.replyStarIdle}
+          aria-label={isFavorite ? `Fjern ${label} fra favoritter` : `Legg ${label} til favoritter`}
+          aria-pressed={isFavorite}
+          onClick={() => onToggleFavorite(reply.id)}
+          sx={{ flexShrink: 0 }}
+        >
+          {isFavorite ? (
+            <StarIcon sx={{ fontSize: 17 }} color="warning" />
+          ) : (
+            <StarBorderIcon sx={{ fontSize: 17 }} />
+          )}
+        </IconButton>
+      </li>
+    );
+  };
 
   const hasContext = Boolean(origin) || own.length > 0;
 
@@ -112,9 +161,9 @@ export default function FollowUpPanel({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && matches[0]) {
+            if (e.key === "Enter" && firstMatch) {
               e.preventDefault();
-              onOpen(matches[0].id);
+              onOpen(firstMatch.id);
               setQuery("");
               return;
             }
@@ -126,14 +175,20 @@ export default function FollowUpPanel({
             }
           }}
         />
-        <ul className={`${styles.followList} ${styles.followScroll}`}>
-          {matches.map((r) => renderItem(r.id, shortTitle(r.title), r.title))}
-          {matches.length === 0 && (
-            <li className={styles.followEmpty}>
-              {needle ? "Ingen treff." : `Fant ingen tekster i «${REPLY_CATEGORY}».`}
-            </li>
+        <Box className={styles.followScroll}>
+          {favoriteMatches.length > 0 && (
+            <Box className={styles.replyFavorites}>
+              <h3 className={styles.followHeading}>Favoritter</h3>
+              <ul className={styles.followList}>{favoriteMatches.map(renderReply)}</ul>
+            </Box>
           )}
-        </ul>
+          <ul className={styles.followList}>{otherMatches.map(renderReply)}</ul>
+          {matches.length === 0 && (
+            <p className={styles.followEmpty}>
+              {needle ? "Ingen treff." : `Fant ingen tekster i «${REPLY_CATEGORY}».`}
+            </p>
+          )}
+        </Box>
       </Box>
     </Box>
   );

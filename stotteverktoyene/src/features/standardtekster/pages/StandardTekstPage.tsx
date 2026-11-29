@@ -64,6 +64,7 @@ import { renderContentWithPreparatHighlight } from "../utils/render";
 import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
 import { useStandardTekstHotkeys } from "../hooks/useStandardTekstHotkeys";
+import { useStandardTekstFavorites } from "../hooks/useStandardTekstFavorites";
 import FollowUpPanel, { REPLY_CATEGORY } from "../components/FollowUpPanel";
 import PreparatPanel from "../components/PreparatPanel";
 import type { ClockDay } from "../components/ClockTokenInput";
@@ -385,6 +386,7 @@ export default function StandardTekstPage() {
     filtered,
     selected,
   } = useStandardTekster();
+  const { favorites, toggleFavorite, moveFavoriteTo } = useStandardTekstFavorites();
 
   // Pre-fill preparat search when navigated from the global command palette
   useEffect(() => {
@@ -2610,6 +2612,9 @@ export default function StandardTekstPage() {
               setSelectedId(id);
             }}
             searchInputRef={standardTekstSearchInputRef}
+            favorites={favorites}
+            onToggleFavorite={toggleFavorite}
+            onMoveFavorite={moveFavoriteTo}
           />
         </Box>
         <Box
@@ -2977,6 +2982,8 @@ export default function StandardTekstPage() {
                 }
                 followUps={selected?.followUps ?? []}
                 replies={replyTexts}
+                favorites={favorites}
+                onToggleFavorite={toggleFavorite}
                 selectedId={selected?.id ?? null}
                 onOpen={openFollowUp}
                 onBack={() => followUpOrigin && openFollowUp(followUpOrigin.id)}

@@ -1060,7 +1060,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  flex-wrap: nowrap;
   scrollbar-width: thin;
   scrollbar-color: var(--std-line) transparent;
 }
@@ -1171,6 +1170,41 @@
   padding: 0 8px;
   font-size: 0.82rem;
   opacity: 0.7;
+}
+
+.replyRow {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+}
+
+.replyRow:hover {
+  background: var(--std-hover);
+}
+
+.replyRow .followItem {
+  flex: 1;
+  min-width: 0;
+}
+
+.replyRow .followItem:hover {
+  background: transparent;
+}
+
+/* Tomme stjerner holdes dempet til man peker på raden. */
+.replyStarIdle {
+  opacity: 0.4;
+}
+
+.replyRow:hover .replyStarIdle,
+.replyStarIdle:focus-visible {
+  opacity: 1;
+}
+
+.replyFavorites {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--std-line);
 }
 
 /* Smal visning: panelet legges under teksten i stedet for ved siden av. */
