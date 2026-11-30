@@ -12,6 +12,7 @@ import {
   deriveFormuleringBase,
   formatPreparatForTemplate,
   formatPreparatRowText,
+  packSizeOf,
 } from "../utils/preparat";
 
 type PreparatRowId = string | number;
@@ -77,6 +78,8 @@ export default function PreparatPanel({
         >
         <Box className={styles.preparatSingleSearch} style={{ flex: 1 }}>
           <MedicationSearch
+            showPackSize
+            packsFirst={includePackSizeInText}
             inputRef={inputRef}
             autoPasteNumericClipboard={autoPasteNumericClipboard}
             resetSignal={searchResetSignal}
@@ -85,13 +88,7 @@ export default function PreparatPanel({
               const baseText = formatPreparatForTemplate(med);
               if (!baseText) return;
 
-              // Bare PIM/HV har pakningsstørrelse sist i varenavnet. I FEST er et tall sist
-              // en del av navnet ("Creon 10000") og må ikke settes inn som størrelse.
-              const packName = med.source === "FEST" ? "" : String(med.varenavn ?? "").replace(/\s+/g, " ").trim();
-              const trailingPackMatch = packName.match(
-                /\s(\d+\s*x\s*\d+\s*(?:doser?|stk\.?)|\d+\s*(?:doser?|stk\.?)|\d+)\s*$/i,
-              );
-              const packSize = trailingPackMatch?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+              const packSize = packSizeOf(med);
 
               const rowData = {
                 baseText,

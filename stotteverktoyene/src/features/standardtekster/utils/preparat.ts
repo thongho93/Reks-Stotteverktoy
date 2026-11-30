@@ -221,6 +221,23 @@ function applyProducerChoice(text: string, includeProducer: boolean): string {
   return kept.join(" ");
 }
 
+/**
+ * Pakningsstørrelsen som står sist i et PIM/HV-varenavn: "100", "13,5", "30x1",
+ * "2x90x1", "11+42" eller "3x56 doser". Tom streng når navnet ikke slutter med en.
+ * "+" må stå uten mellomrom, ellers leses "SPF 50+ 250" som én størrelse.
+ */
+export function packSizeFromName(name: string): string {
+  const text = (name ?? "").replace(/\s+/g, " ").trim();
+  const match = text.match(
+    /\s(\d+(?:,\d+)?(?:(?:\s*x\s*|\+)\d+(?:,\d+)?)*(?:\s*(?:doser?|stk\.?))?)$/i,
+  );
+  return match?.[1] ?? "";
+}
+
+/** Pakningsstørrelsen til et søketreff. FEST har ingen: et tall sist der er del av navnet. */
+export const packSizeOf = (med: { source?: string; varenavn: string | null }) =>
+  med.source === "FEST" ? "" : packSizeFromName(med.varenavn ?? "");
+
 export function formatPreparatRowText(
   row: {
     baseText: string | null;
