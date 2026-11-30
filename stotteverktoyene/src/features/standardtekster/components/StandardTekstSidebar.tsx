@@ -26,6 +26,7 @@ import { useAuthUser } from "../../../app/auth/Auth";
 import { logUsage } from "../../../shared/services/usage";
 import PinkSwitch from "./PinkSwitch";
 import { storageKey } from "../hooks/useStandardTekstFavorites";
+import { isReplyText } from "../utils/replies";
 
 type Props = {
   disabled?: boolean;
@@ -228,10 +229,12 @@ export default function StandardTekstSidebar({
 
   // Group items by category, with favorites as a separate group on top
   const groupedByCategory = useMemo(() => {
-    const favoriteItems = isSearching ? [] : sortedItems.filter((it) => favorites.includes(it.id));
+    // Favorittsvar står i oppfølgingspanelet. Her blir de liggende i kategorien sin.
+    const inFavoriteGroup = (it: StandardTekst) => favorites.includes(it.id) && !isReplyText(it);
+    const favoriteItems = isSearching ? [] : sortedItems.filter(inFavoriteGroup);
     const visibleItems = isSearching
       ? sortedItems
-      : sortedItems.filter((it) => !favorites.includes(it.id));
+      : sortedItems.filter((it) => !inFavoriteGroup(it));
 
     const groups = new Map<string, StandardTekst[]>();
 

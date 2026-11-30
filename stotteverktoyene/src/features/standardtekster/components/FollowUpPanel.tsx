@@ -3,10 +3,8 @@ import { Box, IconButton } from "@mui/material";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
 import type { StandardTekst, StandardTekstFollowUp } from "../types";
+import { REPLY_CATEGORY } from "../utils/replies";
 import styles from "../../../styles/standardTekstPage.module.css";
-
-/** Kategorien som alltid står i panelet, uansett hvilken tekst man er på. */
-export const REPLY_CATEGORY = "Svar til kunden";
 
 type Props = {
   /** Teksten man startet fra. Satt mens man går mellom oppfølgingstekstene. */
@@ -15,7 +13,7 @@ type Props = {
   followUps: StandardTekstFollowUp[];
   /** Aktive tekster i REPLY_CATEGORY. */
   replies: StandardTekst[];
-  /** Samme favoritter som i tekstlisten, i brukerens rekkefølge. */
+  /** Alle favoritter i brukerens rekkefølge. Panelet viser dem som er svar. */
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   selectedId: string | null;

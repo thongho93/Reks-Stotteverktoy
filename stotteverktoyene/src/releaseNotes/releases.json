@@ -7,7 +7,7 @@
       {
         "type": "forbedret",
         "title": "Nytt oppsett i Standardtekster",
-        "text": "Til høyre står alltid «Svar til kunden» med søk og favoritter. Oppfølgingstekster vises samme sted, med vei tilbake til teksten du startet fra."
+        "text": "Til høyre står alltid «Svar til kunden» med søk og egne favoritter, atskilt fra favorittene i tekstlisten. Oppfølgingstekster vises samme sted, med vei tilbake til teksten du startet fra."
       },
       {
         "type": "nytt",

@@ -65,7 +65,8 @@ import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
 import { useStandardTekstHotkeys } from "../hooks/useStandardTekstHotkeys";
 import { useStandardTekstFavorites } from "../hooks/useStandardTekstFavorites";
-import FollowUpPanel, { REPLY_CATEGORY } from "../components/FollowUpPanel";
+import FollowUpPanel from "../components/FollowUpPanel";
+import { isReplyText } from "../utils/replies";
 import PreparatPanel from "../components/PreparatPanel";
 import type { ClockDay } from "../components/ClockTokenInput";
 import PinkSwitch from "../components/PinkSwitch";
@@ -1914,11 +1915,7 @@ export default function StandardTekstPage() {
   // Svarene som alltid står i oppfølgingspanelet.
   const replyTexts = useMemo(
     () =>
-      items.filter(
-        (item) =>
-          item.isActive !== false &&
-          (item.category ?? "").trim().toLowerCase() === REPLY_CATEGORY.toLowerCase(),
-      ),
+      items.filter((item) => item.isActive !== false && isReplyText(item)),
     [items],
   );
 
