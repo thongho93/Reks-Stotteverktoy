@@ -44,8 +44,7 @@ type PickPayload = {
   formulering?: string;
   rowData?: {
     baseText?: string | null;
-    fullName?: string | null;
-    manufacturer?: string | null;
+    producerText?: string | null;
     packSize?: string | null;
   };
 };
@@ -86,59 +85,24 @@ export default function PreparatPanel({
               const baseText = formatPreparatForTemplate(med);
               if (!baseText) return;
 
-              // Manufacturer can be missing depending on source. When the toggle is on,
-              // fall back to using a full display name (often includes manufacturer) from the med object.
-              const manufacturer = String(
-                (med as any)?.produsent ??
-                  (med as any)?.manufacturer ??
-                  (med as any)?.leverandor ??
-                  (med as any)?.marketingAuthorizationHolder ??
-                  "",
-              ).trim();
-
-              const fullName = String(
-                (med as any)?.navnForStyrke ??
-                  (med as any)?.varenavn ??
-                  (med as any)?.name ??
-                  (med as any)?.displayName ??
-                  (med as any)?.label ??
-                  "",
-              ).trim();
-
-              const normalizedFullName = fullName.replace(/\s+/g, " ").trim();
-
-              const trailingPackMatch = normalizedFullName.match(
+              // Bare PIM/HV har pakningsstørrelse sist i varenavnet. I FEST er et tall sist
+              // en del av navnet ("Creon 10000") og må ikke settes inn som størrelse.
+              const packName = med.source === "FEST" ? "" : String(med.varenavn ?? "").replace(/\s+/g, " ").trim();
+              const trailingPackMatch = packName.match(
                 /\s(\d+\s*x\s*\d+\s*(?:doser?|stk\.?)|\d+\s*(?:doser?|stk\.?)|\d+)\s*$/i,
               );
               const packSize = trailingPackMatch?.[1]?.replace(/\s+/g, " ").trim() ?? "";
 
-              const fullNameWithoutPack = packSize
-                ? normalizedFullName.replace(
-                    new RegExp(`\\s${packSize.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i"),
-                    "",
-                  )
-                : normalizedFullName;
+              const rowData = {
+                baseText,
+                producerText: formatPreparatForTemplate(med, { includeManufacturer: true }) || null,
+                packSize: packSize || null,
+              };
 
-              const cleanedFullName = fullNameWithoutPack
-                ? fullNameWithoutPack
-                    .replace(/(\d)\s*(mg|mcg|µg|g|ml)\b/gi, "$1 $2")
-                    .replace(/\b(tab|tbl|tablett|kapsel|mikstur|depottablett|depot)\b/gi, "")
-                    .replace(/\s{2,}/g, " ")
-                    .trim()
-                : "";
-
-              const text = formatPreparatRowText(
-                {
-                  baseText,
-                  fullName: cleanedFullName || null,
-                  manufacturer: manufacturer || null,
-                  packSize: packSize || null,
-                },
-                {
-                  includeManufacturer: includeManufacturerInText,
-                  includePackSize: includePackSizeInText,
-                },
-              );
+              const text = formatPreparatRowText(rowData, {
+                includeManufacturer: includeManufacturerInText,
+                includePackSize: includePackSizeInText,
+              });
 
               // Stabil ident for dedupe:
               // - PIM/HV: farmaloggNumber (f.eks. 440704)
@@ -201,12 +165,7 @@ export default function PreparatPanel({
                 key,
                 virkestoff: virkestoff || undefined,
                 formulering: formulering || undefined,
-                rowData: {
-                  baseText: baseText || null,
-                  fullName: cleanedFullName || null,
-                  manufacturer: manufacturer || null,
-                  packSize: packSize || null,
-                },
+                rowData,
               });
             }}
             onManualPick={({ name, query }) => {
@@ -220,8 +179,7 @@ export default function PreparatPanel({
                 key: manualKey,
                 rowData: {
                   baseText: manualName,
-                  fullName: manualName,
-                  manufacturer: null,
+                  producerText: null,
                   packSize: null,
                 },
               });
@@ -249,7 +207,7 @@ export default function PreparatPanel({
               label: "Produsent",
               checked: includeManufacturerInText,
               onChange: onIncludeManufacturerInTextChange,
-              title: "Når dette er på, settes produsentnavn inn i teksten (f.eks. Metformin Sandoz).",
+              title: "Når dette er på, tas produsentnavnet i preparatnavnet med (f.eks. Metformin Sandoz).",
             },
             {
               label: "Størrelse",
