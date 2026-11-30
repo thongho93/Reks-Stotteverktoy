@@ -1,13 +1,10 @@
 import {
   Box,
-  Button,
   Chip,
-  Paper,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
-import ClearAllIcon from "@mui/icons-material/ClearAll";
 import { useTheme } from "@mui/material/styles";
 import MedicationSearch from "../../fest/components/MedicationSearch";
 import styles from "../../../styles/standardTekstPage.module.css";
@@ -15,6 +12,7 @@ import {
   deriveFormuleringBase,
   formatPreparatForTemplate,
   formatPreparatRowText,
+  packSizeOf,
 } from "../utils/preparat";
 
 type PreparatRowId = string | number;
@@ -37,7 +35,6 @@ type Props = {
   onAutoPasteNumericClipboardChange?: (value: boolean) => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onPickText: (pick: string | PickPayload) => void;
-  onClear: () => void;
   onRemove: (id: PreparatRowId) => void;
 };
 
@@ -48,8 +45,7 @@ type PickPayload = {
   formulering?: string;
   rowData?: {
     baseText?: string | null;
-    fullName?: string | null;
-    manufacturer?: string | null;
+    producerText?: string | null;
     packSize?: string | null;
   };
 };
@@ -67,15 +63,13 @@ export default function PreparatPanel({
   onAutoPasteNumericClipboardChange,
   inputRef,
   onPickText,
-  onClear,
   onRemove,
 }: Props) {
   const theme = useTheme();
-  const hasPicked = preparatRows.some((r) => r.picked);
 
   return (
     <Box>
-      <Paper className={styles.preparatPaper}>
+      <Box className={styles.preparatBar}>
         <Stack
           direction="row"
           spacing={1}
@@ -84,6 +78,8 @@ export default function PreparatPanel({
         >
         <Box className={styles.preparatSingleSearch} style={{ flex: 1 }}>
           <MedicationSearch
+            showPackSize
+            packsFirst={includePackSizeInText}
             inputRef={inputRef}
             autoPasteNumericClipboard={autoPasteNumericClipboard}
             resetSignal={searchResetSignal}
@@ -92,59 +88,18 @@ export default function PreparatPanel({
               const baseText = formatPreparatForTemplate(med);
               if (!baseText) return;
 
-              // Manufacturer can be missing depending on source. When the toggle is on,
-              // fall back to using a full display name (often includes manufacturer) from the med object.
-              const manufacturer = String(
-                (med as any)?.produsent ??
-                  (med as any)?.manufacturer ??
-                  (med as any)?.leverandor ??
-                  (med as any)?.marketingAuthorizationHolder ??
-                  "",
-              ).trim();
+              const packSize = packSizeOf(med);
 
-              const fullName = String(
-                (med as any)?.navnForStyrke ??
-                  (med as any)?.varenavn ??
-                  (med as any)?.name ??
-                  (med as any)?.displayName ??
-                  (med as any)?.label ??
-                  "",
-              ).trim();
+              const rowData = {
+                baseText,
+                producerText: formatPreparatForTemplate(med, { includeManufacturer: true }) || null,
+                packSize: packSize || null,
+              };
 
-              const normalizedFullName = fullName.replace(/\s+/g, " ").trim();
-
-              const trailingPackMatch = normalizedFullName.match(
-                /\s(\d+\s*x\s*\d+\s*(?:doser?|stk\.?)|\d+\s*(?:doser?|stk\.?)|\d+)\s*$/i,
-              );
-              const packSize = trailingPackMatch?.[1]?.replace(/\s+/g, " ").trim() ?? "";
-
-              const fullNameWithoutPack = packSize
-                ? normalizedFullName.replace(
-                    new RegExp(`\\s${packSize.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i"),
-                    "",
-                  )
-                : normalizedFullName;
-
-              const cleanedFullName = fullNameWithoutPack
-                ? fullNameWithoutPack
-                    .replace(/(\d)\s*(mg|mcg|µg|g|ml)\b/gi, "$1 $2")
-                    .replace(/\b(tab|tbl|tablett|kapsel|mikstur|depottablett|depot)\b/gi, "")
-                    .replace(/\s{2,}/g, " ")
-                    .trim()
-                : "";
-
-              const text = formatPreparatRowText(
-                {
-                  baseText,
-                  fullName: cleanedFullName || null,
-                  manufacturer: manufacturer || null,
-                  packSize: packSize || null,
-                },
-                {
-                  includeManufacturer: includeManufacturerInText,
-                  includePackSize: includePackSizeInText,
-                },
-              );
+              const text = formatPreparatRowText(rowData, {
+                includeManufacturer: includeManufacturerInText,
+                includePackSize: includePackSizeInText,
+              });
 
               // Stabil ident for dedupe:
               // - PIM/HV: farmaloggNumber (f.eks. 440704)
@@ -207,12 +162,7 @@ export default function PreparatPanel({
                 key,
                 virkestoff: virkestoff || undefined,
                 formulering: formulering || undefined,
-                rowData: {
-                  baseText: baseText || null,
-                  fullName: cleanedFullName || null,
-                  manufacturer: manufacturer || null,
-                  packSize: packSize || null,
-                },
+                rowData,
               });
             }}
             onManualPick={({ name, query }) => {
@@ -226,31 +176,13 @@ export default function PreparatPanel({
                 key: manualKey,
                 rowData: {
                   baseText: manualName,
-                  fullName: manualName,
-                  manufacturer: null,
+                  producerText: null,
                   packSize: null,
                 },
               });
             }}
           />
         </Box>
-
-        <Button
-          variant="outlined"
-          className={styles.preparatClearButton}
-          sx={{
-            boxSizing: "border-box",
-            alignSelf: "flex-start",
-            flexShrink: 0,
-            whiteSpace: "nowrap",
-          }}
-          onClick={onClear}
-          disabled={!hasPicked}
-          startIcon={<ClearAllIcon fontSize="small" />}
-          title="Tøm alle (Escape når fokus er i preparatfeltet)"
-        >
-          Tøm
-        </Button>
 
         </Stack>
 
@@ -272,7 +204,7 @@ export default function PreparatPanel({
               label: "Produsent",
               checked: includeManufacturerInText,
               onChange: onIncludeManufacturerInTextChange,
-              title: "Når dette er på, settes produsentnavn inn i teksten (f.eks. Metformin Sandoz).",
+              title: "Når dette er på, tas produsentnavnet i preparatnavnet med (f.eks. Metformin Sandoz).",
             },
             {
               label: "Størrelse",
@@ -290,7 +222,7 @@ export default function PreparatPanel({
                 sx={(theme) => ({
                   display: "flex",
                   alignItems: "center",
-                  width: "100%",
+                  font: "inherit",
                   gap: "6px",
                   px: "10px",
                   py: "5px",
@@ -401,7 +333,7 @@ export default function PreparatPanel({
             ))}
         </Box>
 
-      </Paper>
+      </Box>
     </Box>
   );
 }

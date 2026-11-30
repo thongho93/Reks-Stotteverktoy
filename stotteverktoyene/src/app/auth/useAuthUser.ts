@@ -13,6 +13,14 @@ export type AppUser = User & {
 // Root owner document (where roles map lives). Prefer env, fallback to your known owner uid.
 const OWNER_UID = (import.meta as any)?.env?.VITE_OWNER_UID || "uFRgce8mJjaVeDjqyJZ0wsiLqNo2";
 
+// Kun for lokal testing: viser appen som admin uten innlogging. import.meta.env.DEV er false
+// i produksjonsbygg. Firebase ser deg fortsatt som utlogget, så firestore.rules avviser
+// lagring og sletting, og data som krever admin lastes ikke.
+const DEV_ADMIN =
+  import.meta.env.DEV &&
+  import.meta.env.VITE_SKIP_LOGIN === "true" &&
+  import.meta.env.VITE_DEV_ADMIN === "true";
+
 export function useAuthUser() {
   const [user, setUser] = React.useState<AppUser | null>(() => auth.currentUser as AppUser | null);
   const [loading, setLoading] = React.useState<boolean>(true);
@@ -30,9 +38,9 @@ export function useAuthUser() {
 
       if (!u) {
         setIsOwner(false);
-        setIsAdmin(false);
+        setIsAdmin(DEV_ADMIN);
         setIsRekspert(false);
-        setRole("user");
+        setRole(DEV_ADMIN ? "admin" : "user");
         setIsApproved(true);
         setFirstName(null);
         setAvatarUrl(null);

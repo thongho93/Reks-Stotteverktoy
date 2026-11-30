@@ -2,6 +2,10 @@ import type { ChangeEvent, KeyboardEvent, MouseEvent, WheelEvent } from "react";
 import { Box } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 
+import ClockTokenInput from "../components/ClockTokenInput";
+import type { ClockChoice } from "../components/ClockTokenInput";
+import DateTokenInput from "../components/DateTokenInput";
+import FormuleringTokenInput from "../components/FormuleringTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
 import { isReservedBraceToken, pakkeWordForValue } from "./preparat";
 
@@ -13,11 +17,24 @@ export function renderContentWithPreparatHighlight(
     tallValues?: string[];
     datoValue?: string;
     datoMndValue?: string;
+    /** yyyy-mm-dd og yyyy-mm for velgerne i DATO-/DATO_MND-tokenet. */
+    datoIso?: string;
+    datoMndIso?: string;
+    /** Når satt velges dato og måned rett på tokenet i teksten. */
+    onDatoPick?: (iso: string) => void;
+    onDatoMndPick?: (iso: string) => void;
     klokkeslettDagValue?: string;
+    /** Når satt velges klokkeslett og dag rett på tokenet i teksten. */
+    clock?: ClockChoice;
     virkestoffValue?: string;
     formuleringValue?: string;
     formuleringValues?: string[];
     formuleringOccurrenceValues?: string[];
+    /** Det brukeren selv har valgt/skrevet per indeks, før bøying. */
+    formuleringInputValues?: Record<number, string>;
+    formuleringOptions?: string[];
+    /** Når satt kan FORMULERING velges eller skrives rett i teksten. */
+    onFormuleringChange?: (idx: number, value: string) => void;
     /** Når satt gjøres TALL-tokens til inline redigerbare input-felter i teksten. */
     onTallChange?: (idx: number, value: string) => void;
     doseringValues?: string[];
@@ -311,6 +328,27 @@ export function renderContentWithPreparatHighlight(
       theme.palette.mode === "dark" ? "rgba(244, 114, 182, 0.8)" : "rgba(219, 39, 119, 0.45)",
   } as const;
 
+  // DATO-token som kan klikkes: samme pille, heltrukket kant når den er utfylt.
+  const dateButtonSx = (filled: boolean) =>
+    ({
+      ...placeholderDatoSx,
+      borderStyle: filled ? "solid" : "dashed",
+      fontFamily: filled ? "inherit" : placeholderDatoSx.fontFamily,
+      cursor: "pointer",
+      "&:focus-visible": {
+        outline: "2px solid currentColor",
+        outlineOffset: "1px",
+      },
+    }) as const;
+
+  // Klikkbart klokkeslett: alltid utfylt, siden det foreslås automatisk.
+  const clockButtonSx = {
+    ...placeholderTallSx,
+    borderStyle: "solid",
+    cursor: "pointer",
+    "&:focus-visible": { outline: "2px solid currentColor", outlineOffset: "1px" },
+  } as const;
+
   const placeholderVirkestoffSx = {
     ...tokenPlaceholderSx,
     bgcolor: (theme: Theme) =>
@@ -412,6 +450,32 @@ export function renderContentWithPreparatHighlight(
         ? "0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 1px 2px rgba(6, 78, 59, 0.42)"
         : "0 1px 0 rgba(255, 255, 255, 0.26) inset, 0 1px 2px rgba(6, 78, 59, 0.2)",
   } as const;
+
+  // Inline FORMULERING-felt: samme farger som pillen, men som et faktisk input.
+  const inlineFormuleringInputSx = (base: object, filled: boolean) =>
+    ({
+      ...base,
+      borderStyle: filled ? "solid" : "dashed",
+      fontFamily: "inherit",
+      fontSize: "0.9em",
+      fontWeight: 650,
+      textAlign: "center",
+      appearance: "none",
+      outline: "none",
+      cursor: "text",
+      "&:focus": {
+        borderStyle: "solid",
+        boxShadow: (theme: Theme) =>
+          `0 0 0 2px ${theme.palette.mode === "dark" ? "rgba(148,163,184,0.55)" : "rgba(71,85,105,0.35)"}`,
+      },
+      "&::placeholder": {
+        color: "inherit",
+        fontFamily:
+          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace",
+        letterSpacing: "0.025em",
+        opacity: 0.85,
+      },
+    }) as const;
 
   const renderTokensInText = (t: string) => {
     if (!t) return t;
@@ -662,6 +726,10 @@ export function renderContentWithPreparatHighlight(
             const v = (opts?.klokkeslettDagValue ?? "").trim();
             const label = v || "KLOKKESLETT_DAG";
 
+            if (opts?.clock) {
+              return <ClockTokenInput key={i} {...opts.clock} value={v} sx={clockButtonSx} />;
+            }
+
             return (
               <Box key={i} component="span" sx={placeholderTallSx}>
                 {label}
@@ -674,6 +742,19 @@ export function renderContentWithPreparatHighlight(
           if (datoMndMatch) {
             const v = (opts?.datoMndValue ?? "").trim();
             const label = v || "DATO_MND";
+
+            if (opts?.onDatoMndPick) {
+              return (
+                <DateTokenInput
+                  key={i}
+                  label="DATO_MND"
+                  value={v}
+                  monthIso={opts.datoMndIso ?? ""}
+                  onPickMonth={opts.onDatoMndPick}
+                  sx={dateButtonSx(Boolean(v))}
+                />
+              );
+            }
 
             return (
               <Box key={i} component="span" sx={placeholderDatoSx}>
@@ -728,6 +809,21 @@ export function renderContentWithPreparatHighlight(
               ? pickedFormuleringSx
               : placeholderFormuleringSx;
 
+            if (opts?.onFormuleringChange) {
+              const onFormuleringChange = opts.onFormuleringChange;
+              return (
+                <FormuleringTokenInput
+                  key={i}
+                  label={tokenLabel}
+                  value={opts.formuleringInputValues?.[idx] ?? ""}
+                  resolvedValue={v}
+                  options={opts.formuleringOptions ?? []}
+                  onChange={(next) => onFormuleringChange(idx, next)}
+                  sx={inlineFormuleringInputSx(sx, Boolean(v))}
+                />
+              );
+            }
+
             return (
               <Box key={i} component="span" sx={sx}>
                 {label}
@@ -740,6 +836,21 @@ export function renderContentWithPreparatHighlight(
           if (datoMatch) {
             const v = (opts?.datoValue ?? "").trim();
             const label = v || "DATO";
+
+            if (opts?.onDatoPick && opts.onDatoMndPick) {
+              return (
+                <DateTokenInput
+                  key={i}
+                  label="DATO"
+                  value={v}
+                  dateIso={opts.datoIso ?? ""}
+                  monthIso={opts.datoMndIso ?? ""}
+                  onPickDate={opts.onDatoPick}
+                  onPickMonth={opts.onDatoMndPick}
+                  sx={dateButtonSx(Boolean(v))}
+                />
+              );
+            }
 
             return (
               <Box key={i} component="span" sx={placeholderDatoSx}>
