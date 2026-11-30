@@ -104,6 +104,68 @@ const DOSAGE_FORM_TOKENS = new Set(
   ].map((s) => s.toLowerCase()),
 );
 
+// Styrke leses som én hel kjede, f.eks. "0,1 mg/dose", "80/4,5mcg", "20+200mg/g" eller
+// "10000 IE/8000 IE/600 IE". Kuttes kjeden, mister kombinasjonspreparater virkestoff.
+const STRENGTH_UNIT = [
+  "mg alfa-TE", "mg I(?=\\/)", "mgI", "mg", "mikrogram", "mikrog", "mcg", "µg", "ug", "ng", "g",
+  "mmol", "ml", "MIE", "mill\\.? ?IE", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
+  "%(?: ?(?:w\\/v|v\\/v|w\\/w))?",
+].join("|");
+// Tusenskille ("12 500 IE") bare rett foran en enhet, så "4mg/100 100" ikke slås sammen.
+// Etter bindestrek er første tall en del av navnet ("Omega-3 500 mg").
+const STRENGTH_NUMBER =
+  `(?:(?<!-)\\d{1,3}(?: \\d{3})+(?= ?(?:${STRENGTH_UNIT})(?![\\p{L}\\p{N}]))|\\d+)(?:[.,]\\d+)?`;
+
+// En styrke må stå som egne ord: ingen bokstav eller tall rett foran tallet eller rett etter
+// enheten. Uten dette ble «2care4 enterokap» lest som «4 e» og «30Gx1/2» som «30 g».
+// \b kan ikke brukes, siden den ikke regner æøå som bokstaver.
+// Heller ikke midt i et desimaltall, eller rett etter "/" ("t/750ml").
+const WORD_START = "(?<![\\p{L}\\p{N}\\/]|\\p{N}[.,])";
+const WORD_END = "(?![\\p{L}\\p{N}])";
+
+const STRENGTH_CHAIN =
+  // Første ledd: "40 mg", eller flere tall som deler enhet ("80/4,5mcg", "20+200mg").
+  `${WORD_START}${STRENGTH_NUMBER}(?:\\s*[\\/+]\\s*${STRENGTH_NUMBER})*\\s*(?:${STRENGTH_UNIT})${WORD_END}` +
+  // Videre ledd etter "/": "/ml", "/24 timer", "/500 mikrog". Etter "+" kreves tall og enhet.
+  `(?:(?:\\s*\\/\\s*(?:(?:[<>] ?)?${STRENGTH_NUMBER}(?:\\s*(?:${STRENGTH_UNIT}|\\p{L}+\\d*))?|(?:${STRENGTH_UNIT}|\\p{L}+\\d*))` +
+  `|\\s*\\+\\s*${STRENGTH_NUMBER}\\s*(?:${STRENGTH_UNIT}))${WORD_END})*`;
+
+// Det som kan stå mellom en prosentstyrke og slutten av feltet: pakningsstørrelse.
+const TRAILING_PACK = "(?:\\s+\\d+(?:[.,]\\d+)?(?:\\s*x\\s*\\d+(?:[.,]\\d+)?)*(?:\\s*(?:stk\\.?|doser?))?)*";
+
+// Teksten kuttes ved disse legemiddelformene. Det som står foran formen er navnet.
+const FORM_WORDS = [
+  "tab", "tablett", "tabl", "enterotab", "enterotablett", "depottab", "smeltetab", "smeltetablett",
+  "kaps", "kapsel", "inj", "mikst", "inh", "aerosol", "pulv", "plaster", "spray", "oppl", "susp",
+  "granulat", "drasj", "supp", "mikrog", "mikrogram",
+].join("|");
+
+function findStrength(nfs: string): string {
+  // Prosent på slutten av feltet går foran, f.eks. "Humalog Mix25 100 E/ml inj, susp 25 %/75 %".
+  const percentAtEnd = [...nfs.matchAll(new RegExp(`(${STRENGTH_CHAIN})(?=,\\s|$)`, "giu"))]
+    .map((m) => m[1])
+    .find((chain) => chain.includes("%"));
+  if (percentAtEnd) return percentAtEnd;
+
+  const chains = [...nfs.matchAll(new RegExp(STRENGTH_CHAIN, "giu"))];
+  const first = chains.find((m) => !m[0].includes("%"));
+  if (first) {
+    // Står samme styrke igjen senere med flere ledd ("1mg … 1 mg/96 mg"), brukes den fullstendige.
+    const squash = (v: string) => v.replace(/\s+/g, "").toLowerCase();
+    const fuller = chains.find((m) => squash(m[0]).startsWith(`${squash(first[0])}/`));
+    return (fuller ?? first)[0];
+  }
+
+  // Prosent midt i et navn ("100% bomull") er ikke en styrke. Den regnes med når bare
+  // pakningsstørrelsen følger etter, eller når den ellers ville blitt kuttet bort ("inj 1% F").
+  const percent = chains.find(
+    (m) =>
+      new RegExp(`^${TRAILING_PACK}(?:,\\s|$)`, "iu").test(nfs.slice(m.index + m[0].length)) ||
+      new RegExp(`\\b(?:${FORM_WORDS})\\b`, "i").test(nfs.slice(0, m.index)),
+  );
+  return percent?.[0] ?? "";
+}
+
 function stripDosageFormFromName(name: string): string {
   const tokens = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
 
@@ -177,6 +239,8 @@ export function formatPreparatRowText(
     if (!text) return null;
 
     const strengthPatterns = [
+      // Hele styrkekjeder, så produsent ikke havner midt i eller etter styrken
+      new RegExp(`^(.*?)(\\s+${STRENGTH_CHAIN})$`, "iu"),
       // "40 % w/v"
       /(.*?)(\s+\d+(?:[.,]\d+)?\s*%\s*(?:w\/v|v\/v)?)$/i,
       // "80/4,5mcg" or "400/30 mg"
@@ -259,95 +323,46 @@ export function formatPreparatForTemplate(med: {
       .trim();
 
   const nfsRaw = (med.navnForStyrke ?? med.navnFormStyrke ?? "").trim();
-  const nfs = nfsRaw.replace(/\s+/g, " ").trim();
+  const nfs = nfsRaw
+    .replace(/\s+/g, " ")
+    .replace(/(\d) ?(?:gram|gr\.)(?!\p{L})/giu, "$1 g") // "70 gr." er vekt, ikke «grå»
+    .trim();
 
-  // Try to extract the first strength-like fragment.
-  // Supports:
-  //  - "0,1 mg/dose"
-  //  - "40 mg"
-  //  - "50 mikrog/500 mikrog"
-  //  - "1,25 mg/2,5 ml"
-  //  - "80/4,5mcg"  (ratio where the unit comes after the second number)
-  // We stop at comma+space (", ") which is used as field separators in many FEST strings.
-  // Include insulin-style units like "E/ml" (Norwegian "enheter per ml") by supporting "e" as a unit token.
-  const unit = "mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\\.e\\.|mmol|ml|e";
-
-  // 1) Ratio strength where unit comes after the second number, e.g. "80/4,5mcg"
-  const ratioTrailingUnit = nfs.match(
-    new RegExp(`(\\d+[.,]?\\d*\\s*\\/\\s*\\d+[.,]?\\d*\\s*(?:${unit}))(?:\\b)?(?=,\\s|$)`, "i"),
-  );
-
-  // 2) Regular pattern where the first number has a unit, optionally followed by "/..."
-  // Use a specific denominator pattern to avoid greedily capturing pack-size and dosage-form tokens
-  // (e.g. "100mcg/24t 24 24 stk. Plaster" should yield "100mcg/24t", not the full trailing string).
-  const denomUnit = `${unit}|t(?:imer)?\\b|dose\\b`;
-  const regular = nfs.match(
-    new RegExp(`(\\d+[.,]?\\d*\\s*(?:${unit})(?:\\s*\\/\\s*\\d*[.,]?\\d*\\s*(?:${denomUnit}))?)`, "i"),
-  );
-
-  // 0) Percentage strengths like "40 % w/v" / "40% w/v" / "5 % v/v"
-  const percentStrength = nfs.match(/(\d+(?:[.,]\d+)?\s*%\s*(?:w\/v|v\/v)?)(?=,\s|$)/i);
-
-  const picked = percentStrength?.[1] || ratioTrailingUnit?.[1] || regular?.[1] || "";
+  const picked = findStrength(nfs);
 
   const strength = picked
-    ? picked
-        .replace(/\s*\/\s*/g, "/")
-        .replace(/\s*%\s*/g, " % ")
-        .replace(/\s+/g, " ")
-        .trim()
-    : "";
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s*%/g, " %")
+    .replace(/%(?=\p{L})/gu, "% ")
+    .replace(/\s+/g, " ")
+    .trim();
 
   // Only treat comma as a field separator when it is followed by whitespace (", ").
   // This avoids cutting decimal commas like "0,1mg/ml" or "2,5".
   const head = nfs.replace(/,\s+.*$/, "").trim();
 
-  // 2) take everything before a common dosage-form keyword
-  const formWords = [
-    "tab",
-    "tablett",
-    "tabl",
-    "enterotab",
-    "enterotablett",
-    "depottab",
-    "smeltetab",
-    "smeltetablett",
-    "kaps",
-    "kapsel",
-    "inj",
-    "mikst",
-    "inh",
-    "aerosol",
-    "pulv",
-    "plaster",
-    "spray",
-    "oppl",
-    "susp",
-    "granulat",
-    "drasj",
-    "supp",
-    "mikrog",
-    "mikrogram",
-  ].join("|");
+  // Styrken fjernes før teksten kuttes ved legemiddelformen, ellers kan kuttet dele den i to
+  // og la rester stå igjen i navnet. Den legges til igjen til slutt.
+  const pickedPattern = picked
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\s+/g, "\\s*")
+    .replace(/\//g, "\\s*\\/\\s*");
+  let headWithoutStrength = head;
+  const found = picked ? new RegExp(`${WORD_START}${pickedPattern}${WORD_END}`, "iu").exec(head) : null;
+  if (found) {
+    const after = head.slice(found.index + found[0].length);
+    // Etter en prosentstyrke kan det stå pakning ("0,9% 6x30") som ikke skal bli med i navnet.
+    const onlyPack = picked.includes("%") && new RegExp(`^${TRAILING_PACK}$`, "iu").test(after);
+    headWithoutStrength = `${head.slice(0, found.index)} ${onlyPack ? "" : after}`;
+  }
 
-  const beforeForm = head.split(new RegExp(`\\b(?:${formWords})\\b`, "i"))[0]?.trim() ?? "";
+  // Skråstrek-former deles ikke i to: "inf/inj" og "t/inj" kuttes i sin helhet.
+  const formStart = new RegExp(`(?:\\binf(?: ?kon)? ?)?(?:\\S*\\/)?\\b(?:${FORM_WORDS})\\b`, "i");
+  const beforeForm = headWithoutStrength.split(formStart)[0]?.trim() ?? "";
   const nameFromNfs = beforeForm.replace(/\s+/g, " ").trim();
 
   const fallbackName = (med.varenavn ?? "").trim();
   let rawName = nameFromNfs || fallbackName;
-
-  // Remove the extracted strength from the name if it already contains it (prevents duplicates like "0,75 % 0,75 %").
-  // NOTE: We must NOT use word-boundaries here because strengths often contain non-word chars like "%", "/", ",".
-  if (strength) {
-    const esc = strength.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // Remove strength occurrences with flexible whitespace around separators.
-    const flex = esc
-      .replace(/\\\s\+/g, "\\s+") // keep any existing whitespace escapes (defensive)
-      .replace(/\\s\+%\\s\+/g, "\\s*%\\s*")
-      .replace(/%/g, "%")
-      .replace(/\\\//g, "\\s*\\/\\s*"); // allow spaces around "/"
-    rawName = rawName.replace(new RegExp(`\\s*${flex}\\s*`, "i"), " ");
-  }
 
   // Drop trailing pack-size tokens that often appear at the end of PIM/HV names.
   // Handles "... 24 24 stk." (Norwegian pack-size format) and plain trailing numbers like "... 120".

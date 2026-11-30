@@ -1,5 +1,32 @@
 [
   {
+    "id": "2026-11-30",
+    "date": "2026-11-30",
+    "summary": "Feil styrke i preparatteksten er rettet. Se over tekster du har liggende klare med preparatnavn fra før.",
+    "items": [
+      {
+        "type": "rettet",
+        "title": "Kombinasjonspreparater",
+        "text": "Alle styrkene kommer nå med, for eksempel i Trimbow, Exforge HCT og Creon."
+      },
+      {
+        "type": "rettet",
+        "title": "Store tall",
+        "text": "Styrker som 12 500 IE ble forkortet til 500 IE. Nå vises hele tallet."
+      },
+      {
+        "type": "rettet",
+        "title": "Ødelagte preparatnavn",
+        "text": "Navn med tall i seg, som «Cymbalta 2care4», blir ikke lenger delt opp og tolket som styrke."
+      },
+      {
+        "type": "rettet",
+        "title": "Hele enheten vises",
+        "text": "Enheter som mg/sprøyte, mikrog/time og mg/dose blir ikke lenger kuttet."
+      }
+    ]
+  },
+  {
     "id": "2026-11-15",
     "date": "2026-11-15",
     "summary": "Næringsmidler har fått flere produkter og ryddigere produktkort, og Produkt og råd heter nå Legemiddelråd.",
