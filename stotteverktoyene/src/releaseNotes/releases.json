@@ -1,5 +1,32 @@
 [
   {
+    "id": "2026-11-30-2",
+    "date": "2026-11-30",
+    "summary": "Standardtekster har fått nytt oppsett. Navnet Farmasiet er fjernet fra hilsen og signatur i kundetekstene.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Nytt oppsett i Standardtekster",
+        "text": "Til høyre står alltid «Svar til kunden» med søk og egne favoritter, atskilt fra favorittene i tekstlisten. Oppfølgingstekster vises samme sted, med vei tilbake til teksten du startet fra."
+      },
+      {
+        "type": "nytt",
+        "title": "Kopier tekst-knapp",
+        "text": "Nederst ligger Kopier tekst og Tøm, og du ser hva som mangler før du kopierer. Du kan fortsatt klikke i teksten."
+      },
+      {
+        "type": "forbedret",
+        "title": "Velg rett i teksten",
+        "text": "Klikk på feltet i teksten for å velge dato, klokkeslett eller formulering. En tekst kan ikke lenger kopieres med tom dato."
+      },
+      {
+        "type": "forbedret",
+        "title": "Flere formuleringer fylles ut selv",
+        "text": "Blant annet enterotabletter og enterokapsler gjenkjennes nå fra preparatet. Nesespray, inhalasjon, krem, liniment og injeksjon blir «doser». Mikstur og sirup blir «ml»."
+      }
+    ]
+  },
+  {
     "id": "2026-11-30",
     "date": "2026-11-30",
     "summary": "Feil styrke i preparatteksten er rettet, og Produsent-knappen viser nå kort produsentnavn. Se over tekster du har lagret med preparatnavn fra før.",
@@ -28,33 +55,6 @@
         "type": "forbedret",
         "title": "Produsent-knappen",
         "text": "Viser produsenten slik den står i preparatnavnet, for eksempel «Metformin Sandoz», uten selskapsform som B.V., og beholder styrken."
-      }
-    ]
-  },
-  {
-    "id": "2026-11-29",
-    "date": "2026-11-29",
-    "summary": "Standardtekster har fått nytt oppsett. Navnet Farmasiet er fjernet fra hilsen og signatur i kundetekstene.",
-    "items": [
-      {
-        "type": "forbedret",
-        "title": "Nytt oppsett i Standardtekster",
-        "text": "Til høyre står alltid «Svar til kunden» med søk og egne favoritter, atskilt fra favorittene i tekstlisten. Oppfølgingstekster vises samme sted, med vei tilbake til teksten du startet fra."
-      },
-      {
-        "type": "nytt",
-        "title": "Kopier tekst-knapp",
-        "text": "Nederst ligger Kopier tekst og Tøm, og du ser hva som mangler før du kopierer. Du kan fortsatt klikke i teksten."
-      },
-      {
-        "type": "forbedret",
-        "title": "Velg rett i teksten",
-        "text": "Klikk på feltet i teksten for å velge dato, klokkeslett eller formulering. En tekst kan ikke lenger kopieres med tom dato."
-      },
-      {
-        "type": "forbedret",
-        "title": "Flere formuleringer fylles ut selv",
-        "text": "Blant annet enterotabletter og enterokapsler gjenkjennes nå fra preparatet. Nesespray, inhalasjon, krem, liniment og injeksjon blir «doser». Mikstur og sirup blir «ml»."
       }
     ]
   },
