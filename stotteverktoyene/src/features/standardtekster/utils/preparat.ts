@@ -176,10 +176,16 @@ function stripDosageFormFromName(name: string): string {
 // stående sist og ryddet bort som pakningsstørrelse, så teksten skiller seg på mer enn produsenten.
 const REMOVED_PRODUCER = "\u0001";
 
+// Selskapsformer ("Teva B.V.", "Krka d.d") tas bort når de står rett etter en produsent. Andre steder
+// betyr ordene noe annet ("Mepilex Ag", "AB tea tree oil"). "SA" og "SRO" er med vilje utelatt.
+const COMPANY_FORM =
+  /^(?:a\/s|a\.s|as|k\.s|b\.v|n\.v|d\.d|d\.o\.o|s\.r\.o|s\.p\.a|s\.r\.l|ab|ag|aps|gmbh|inc|ltd|oy|plc)[.,]?$/i;
+
 // Merkinger som kan stå mellom produsenten og legemiddelformen ("sun SA", "arrow LP").
 const BETWEEN_PRODUCER_AND_FORM = new Set(["lp", "sa"]);
 
-function removeProducer(text: string): string {
+/** Fjerner selskapsformen etter produsentnavnet, og selve produsenten når den ikke skal være med. */
+function applyProducerChoice(text: string, includeProducer: boolean): string {
   const tokens = text.split(" ").filter(Boolean);
   const keys = tokens.map((t) => t.replace(/[()\[\]{},.;:]+/g, "").toLowerCase());
 
@@ -189,7 +195,8 @@ function removeProducer(text: string): string {
   const isAbbreviationAt = (i: number): boolean => {
     if (!PRODUCER_ABBREVIATIONS.has(keys[i])) return false;
     // Det kan stå flere produsenter etter hverandre ("brau ori inf").
-    const next = i + 1 + (BETWEEN_PRODUCER_AND_FORM.has(keys[i + 1]) ? 1 : 0);
+    const between = BETWEEN_PRODUCER_AND_FORM.has(keys[i + 1]) || COMPANY_FORM.test(tokens[i + 1] ?? "");
+    const next = i + (between ? 2 : 1);
     return (
       DOSAGE_FORM_AFTER_PRODUCER.test(tokens.slice(next).join(" ")) ||
       nameLengthAt(next) > 0 ||
@@ -206,8 +213,9 @@ function removeProducer(text: string): string {
       continue;
     }
     while (PRODUCER_SUFFIXES.has(keys[i + length])) length += 1;
-    kept.push(REMOVED_PRODUCER);
+    kept.push(...(includeProducer ? tokens.slice(i, i + length) : [REMOVED_PRODUCER]));
     i += length;
+    while (COMPANY_FORM.test(tokens[i] ?? "")) i += 1;
   }
 
   return kept.join(" ");
@@ -274,7 +282,8 @@ export function formatPreparatForTemplate(
   // Only treat comma as a field separator when it is followed by whitespace (", ").
   // This avoids cutting decimal commas like "0,1mg/ml" or "2,5".
   const nameAndForm = nfs.replace(/,\s+.*$/, "").trim();
-  const head = opts.includeManufacturer ? nameAndForm : removeProducer(nameAndForm);
+  const includeProducer = opts.includeManufacturer ?? false;
+  const head = applyProducerChoice(nameAndForm, includeProducer);
 
   // Styrken fjernes før teksten kuttes ved legemiddelformen, ellers kan kuttet dele den i to
   // og la rester stå igjen i navnet. Den legges til igjen til slutt.
@@ -297,7 +306,7 @@ export function formatPreparatForTemplate(
   const nameFromNfs = beforeForm.replace(/\s+/g, " ").trim();
 
   const varenavn = (med.varenavn ?? "").trim();
-  const fallbackName = opts.includeManufacturer ? varenavn : removeProducer(varenavn);
+  const fallbackName = applyProducerChoice(varenavn, includeProducer);
   let rawName = nameFromNfs || fallbackName;
 
   // Drop trailing pack-size tokens that often appear at the end of PIM/HV names.

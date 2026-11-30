@@ -27,7 +27,7 @@
       {
         "type": "forbedret",
         "title": "Produsent-knappen",
-        "text": "Viser produsenten slik den står i preparatnavnet, for eksempel «Metformin Sandoz», og beholder styrken."
+        "text": "Viser produsenten slik den står i preparatnavnet, for eksempel «Metformin Sandoz», uten selskapsform som B.V., og beholder styrken."
       }
     ]
   },
