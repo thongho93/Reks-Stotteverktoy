@@ -1,73 +1,66 @@
 import { useCallback, useState } from "react";
 import type { PreparatRow } from "../types";
 
-const MANUFACTURER_TOKENS = new Set(
-  [
-    // Common Norwegian market / generic manufacturers & labelers
-    "hexal",
-    "orion",
-    "pensa",
-    "sandoz",
-    "teva",
-    "accord",
-    "zentiva",
-    "krka",
-    "stada",
-    "actavis",
-    "mylan",
-    "viatris",
-    "xiromed",
-    "bluefish",
-    "orifarm",
-    "glenmark",
-    "sun",
-    "apotek",
-    "apofri",
-    "medical",
-    "valley",
-    "emerald",
-    "abacus",
+// Produsentnavn slik de står i preparatnavnene. Listen er med vilje streng: å fjerne et ord
+// som hører til produktet ("La Roche Posay", "Apotek 1") er verre enn å la en produsent stå.
+// Det første ordet i et navn regnes aldri som produsent ("Orion melatonin").
+const PRODUCER_NAMES = [
+  // Navn på flere ord må stå før kortere navn de inneholder
+  "medical valley", "medic valley", "medical val", "medic val", "fresenius kabi", "b braun",
+  "nordic drugs", "nordic prime", "life medical", "ever pharma", "orion pharma", "leo pharma",
+  "air liquide", "natures way", "source naturals", "pure encapsulations", "pure encaps", "cp farm",
+  "1a pharma", "aa pharma", "cd pharma", "gl pharma", "sgs pharma", "sun pharma", "poa pharma",
+  "essential pharma", "basic pharma", "nippon gases scandinavia", "nippon gases", "american regent", "consilient health",
+  "consilient", "apotheke roter ochsen", "allergy research group", "brown & burk", "arrow lab",
+  "novo nordisk", "county line", "galenica senese", "gedeon richter", "healthy origins",
+  "life extension", "natures one", "smart nutrition", "vital nutrients", "focus care",
+  "21st century", "köhler chemie", "natures answer", "aurora medical", "nordic pill",
+  "american health", "alliance pharma",
+  "2c4", "2car4", "2care", "2care4", "abacus", "abboxia", "abcur", "accord", "accordphar", "acis",
+  "actavis", "advanz", "aguettant", "alembic", "aliud", "allergan", "altamedics", "alternova",
+  "amarox", "amdipharm", "amivas", "amneal", "apotex", "aristo", "aspar", "aurobindo", "aurovitas",
+  "avet", "axunio", "bausch", "baxter", "bayer", "behring", "belupo", "bendalis", "besins",
+  "betapharm", "biofactor", "biogaran", "bioglan", "bipharma", "bluefish", "bluepoint",
+  "bradex", "carlson", "centrafarm", "cheplapharm", "cipla", "circius", "desitin", "dipharma",
+  "douglas", "eberth", "ebewe", "eifelfango", "ennogen", "eql", "esteve", "ethypharm",
+  "euromedica", "evolan", "fair-med", "farmagon", "farmigea", "ferring", "fresenius",
+  "frostpharma", "genericon", "genethics", "gilvasan", "glenmark", "glostrup", "greenstone",
+  "grindeks", "guerbet", "hameln", "heumann", "hexal", "hikma", "infai", "infectopharm", "inresa",
+  "jarrow", "jenapharm", "kabi", "kalceks", "karuna", "kohlpharma", "kragerø", "krka", "labesfal",
+  "lamberts", "lannett", "leadiant", "lidco", "lipomed", "lumacina", "macure", "mallinckrodt",
+  "martindale", "medac", "medicval", "medlite", "medochemie", "medval", "megamax", "mip", "monico",
+  "morningside", "msd", "mylan", "natrol", "navamedic", "neuraxpharm", "neutec", "newbury",
+  "noridem", "novadoz", "novitium", "oceanside", "oresund", "orifar", "orifarm", "orion",
+  "padagis", "panpharma", "paranova", "pascoe", "pd-rx", "pensa", "pfizer", "pharmvit", "pilum",
+  "piramal", "polfarmex", "provepharm", "puren", "qilu", "ratiopharm", "renaudin", "rosemont",
+  "rph", "sagent", "salf", "sandoz", "sanofi", "santen", "sciegen", "seacross", "searchlight",
+  "seqirus", "servier", "sigmapharm", "sintetica", "solaray", "solco", "stada", "sterop",
+  "stragen", "streuli", "strides", "syri", "syrimed", "takeda", "teva", "theramex", "thorne",
+  "tillomed", "tiofarma", "unimedic", "vantive", "viatris", "vitabalans", "vitacost", "vivanta",
+  "wala", "weleda", "west-ward", "winthrop", "wockhardt", "xgx", "xiromed", "zentiva",
+].map((name) => name.split(" "));
 
-    // Some frequent brand owners (kept here only when they appear as trailing company token)
-    "pfizer",
-    "bayer",
-    "novartis",
-    "sanofi",
-    "roche",
-    "astrazeneca",
-    "msd",
-    "organon",
-    "lilly",
-    "takeda",
-    "amgen",
-    "gsk",
-    "abbvie",
-    "bms",
-    "boehringer",
-  ].map((s) => s.toLowerCase()),
-);
+// Forkortelser som også kan være vanlige ord. De regnes bare som produsent når en
+// legemiddelform kommer rett etter ("Meropenem san inf", men ikke "Abena san premium").
+const PRODUCER_ABBREVIATIONS = new Set([
+  "abac", "abbox", "acc", "accor", "act", "acta", "actav", "ani", "arrow", "aspen", "aurob",
+  "aurobin", "aurobind", "aurum", "bax", "baxt", "biocare", "blue", "bluef", "bms", "brau",
+  "braun", "camber", "crescent", "dne", "doug", "effik", "eg", "emerald", "eon", "epic", "ern",
+  "evol", "far", "farm", "farma", "forza", "fres", "fresen", "galen", "glen", "glenm", "glost",
+  "grin", "gsk", "ham", "hamel", "henning", "hex", "heyl", "hos", "kalc", "krk", "laser", "leo",
+  "life", "lorien", "lupin", "mac", "mercury", "myl", "nav", "navam", "nmd", "now", "ori", "orif",
+  "orio", "pai", "quinn", "ratio", "recip", "reddy", "ria", "rising", "rovi", "san", "sand",
+  "serb", "siga", "specif", "str", "sun", "tev", "tiof", "viat", "vil", "vill", "viller",
+  "windmill", "wock", "zent",
+]);
 
-const COMPANY_SUFFIX_TOKENS = new Set(
-  [
-    "pharma",
-    "pharmaceutical",
-    "pharmaceuticals",
-    "healthcare",
-    "health",
-    "labs",
-    "laboratories",
-    "ab",
-    "as",
-    "asa",
-    "aps",
-    "oy",
-    "ltd",
-    "limited",
-    "inc",
-    "gmbh",
-    "ag",
-  ].map((s) => s.toLowerCase()),
-);
+// Selskapsord som følger med når navnet foran fjernes ("Orifarm Healthcare").
+const PRODUCER_SUFFIXES = new Set([
+  "generics", "healthcare", "kabi", "lab", "medical", "pharma", "pharmaceuticals",
+]);
+
+const DOSAGE_FORM_AFTER_PRODUCER =
+  /^(?:tab|tabl|tablett|etab|enttab|enterotab|enterokaps?|depottab|deptab|depkaps?|depotkaps?|dep|depot|smeltetab|brusetab|brustab|tyggetab|tytab|sugetab|vagtab|kaps|kapsel|inj|injsu|inf|infsu|infko|infkons?|infkoinj|mikst|inh|inhpu|inhpulv|inhaer|øyedr|øredr|depotpl|stikkpil|stikkp|supp|nesespr|pulv|kons|disperg|p t)(?!\p{L})/iu;
 
 const DOSAGE_FORM_TOKENS = new Set(
   [
@@ -108,7 +101,7 @@ const DOSAGE_FORM_TOKENS = new Set(
 // "10000 IE/8000 IE/600 IE". Kuttes kjeden, mister kombinasjonspreparater virkestoff.
 const STRENGTH_UNIT = [
   "mg alfa-TE", "mg I(?=\\/)", "mgI", "mg", "mikrogram", "mikrog", "mcg", "µg", "ug", "ng", "g",
-  "mmol", "ml", "MIE", "mill\\.? ?IE", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
+  "mmol", "ml", "MIE", "mill\\.? ?I?E", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
   "%(?: ?(?:w\\/v|v\\/v|w\\/w))?",
 ].join("|");
 // Tusenskille ("12 500 IE") bare rett foran en enhet, så "4mg/100 100" ikke slås sammen.
@@ -179,141 +172,82 @@ function stripDosageFormFromName(name: string): string {
   return kept.join(" ").replace(/\s+/g, " ").trim() || name.trim();
 }
 
-function stripManufacturerFromName(name: string, producer?: string | null): string {
-  // Keep the original spacing but remove obvious manufacturer/company tokens.
-  // This is heuristic by design and meant to handle e.g. "Atorvastatin Hexal" -> "Atorvastatin".
-  const tokens = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+// Plassholder der en produsent sto. Uten den blir et tall foran ("Tardocillin 1200 macure")
+// stående sist og ryddet bort som pakningsstørrelse, så teksten skiller seg på mer enn produsenten.
+const REMOVED_PRODUCER = "\u0001";
 
-  if (tokens.length <= 1) return name.trim();
+// Merkinger som kan stå mellom produsenten og legemiddelformen ("sun SA", "arrow LP").
+const BETWEEN_PRODUCER_AND_FORM = new Set(["lp", "sa"]);
 
-  const producerTokens = new Set(
-    (producer ?? "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .split(" ")
-      .map((t) => t.replace(/[()\[\]{},.;:&]+/g, "").toLowerCase())
-      .filter(Boolean),
-  );
+function removeProducer(text: string): string {
+  const tokens = text.split(" ").filter(Boolean);
+  const keys = tokens.map((t) => t.replace(/[()\[\]{},.;:]+/g, "").toLowerCase());
 
-  const isProducerToken = (key: string) => producerTokens.has(key);
+  const nameLengthAt = (i: number) =>
+    PRODUCER_NAMES.find((words) => words.every((word, n) => keys[i + n] === word))?.length ?? 0;
 
-  const kept: string[] = [];
-  let lastWasRemovedManufacturer = false;
+  const isAbbreviationAt = (i: number): boolean => {
+    if (!PRODUCER_ABBREVIATIONS.has(keys[i])) return false;
+    // Det kan stå flere produsenter etter hverandre ("brau ori inf").
+    const next = i + 1 + (BETWEEN_PRODUCER_AND_FORM.has(keys[i + 1]) ? 1 : 0);
+    return (
+      DOSAGE_FORM_AFTER_PRODUCER.test(tokens.slice(next).join(" ")) ||
+      nameLengthAt(next) > 0 ||
+      (next < tokens.length && isAbbreviationAt(next))
+    );
+  };
 
-  for (const t of tokens) {
-    const cleaned = t.replace(/[()\[\]{},.;:]+/g, "");
-    const key = cleaned.toLowerCase();
-
-    const isManufacturer = MANUFACTURER_TOKENS.has(key) || isProducerToken(key);
-    const isCompanySuffix = COMPANY_SUFFIX_TOKENS.has(key);
-
-    // If we removed a manufacturer token, also drop immediate suffix tokens (e.g. "Orifarm Healthcare").
-    if (isManufacturer) {
-      lastWasRemovedManufacturer = true;
+  const kept = tokens.slice(0, 1);
+  for (let i = 1; i < tokens.length; ) {
+    let length = nameLengthAt(i) || (isAbbreviationAt(i) ? 1 : 0);
+    if (!length) {
+      kept.push(tokens[i]);
+      i += 1;
       continue;
     }
-
-    if (lastWasRemovedManufacturer && isCompanySuffix) {
-      continue;
-    }
-
-    lastWasRemovedManufacturer = false;
-    kept.push(t);
+    while (PRODUCER_SUFFIXES.has(keys[i + length])) length += 1;
+    kept.push(REMOVED_PRODUCER);
+    i += length;
   }
 
-  const result = kept.join(" ").replace(/\s+/g, " ").trim();
-  return result || name.trim();
+  return kept.join(" ");
 }
 
 export function formatPreparatRowText(
   row: {
     baseText: string | null;
-    fullName: string | null;
-    manufacturer: string | null;
+    producerText: string | null;
     packSize: string | null;
   },
   opts: { includeManufacturer: boolean; includePackSize: boolean },
 ): string {
-  const splitNameAndTrailingStrength = (value: string): { name: string; strength: string } | null => {
-    const text = value.replace(/\s+/g, " ").trim();
-    if (!text) return null;
-
-    const strengthPatterns = [
-      // Hele styrkekjeder, så produsent ikke havner midt i eller etter styrken
-      new RegExp(`^(.*?)(\\s+${STRENGTH_CHAIN})$`, "iu"),
-      // "40 % w/v"
-      /(.*?)(\s+\d+(?:[.,]\d+)?\s*%\s*(?:w\/v|v\/v)?)$/i,
-      // "80/4,5mcg" or "400/30 mg"
-      /(.*?)(\s+\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)+(?:\s*(?:mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\.e\.|mmol|ml|e))?)$/i,
-      // "18 mg", "0,2 mg/dose", "100 mcg/24t"
-      /(.*?)(\s+\d+(?:[.,]\d+)?\s*(?:mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\.e\.|mmol|ml|e)(?:\s*\/\s*\d*(?:[.,]\d+)?\s*(?:mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\.e\.|mmol|ml|e|t(?:imer)?|dose))?)$/i,
-    ];
-
-    for (const pattern of strengthPatterns) {
-      const match = text.match(pattern);
-      if (!match) continue;
-
-      const name = (match[1] ?? "").trim();
-      const strength = (match[2] ?? "").trim();
-      if (!name || !strength) continue;
-
-      return { name, strength };
-    }
-
-    return null;
-  };
-
   const baseText = (row.baseText ?? "").trim();
   if (!baseText) return "";
 
-  const manufacturer = (row.manufacturer ?? "").trim();
-  const manufacturerDisplay = manufacturer.toLowerCase();
-  const fullName = (row.fullName ?? "").trim();
+  // Begge tekstene har samme styrke; de skiller seg bare på produsentnavnet.
+  let out = (opts.includeManufacturer && row.producerText?.trim()) || baseText;
+
   const packSize = (row.packSize ?? "").trim();
-
-  let out = baseText;
-
-  // Manufacturer toggle (independent)
-  if (opts.includeManufacturer) {
-    if (manufacturer) {
-      const baseLower = baseText.toLowerCase();
-      const mLower = manufacturerDisplay;
-      if (!baseLower.includes(mLower)) {
-        const split = splitNameAndTrailingStrength(baseText);
-        if (split) {
-          out = `${split.name} ${manufacturerDisplay} ${split.strength}`.replace(/\s+/g, " ").trim();
-        } else {
-          out = `${out} ${manufacturerDisplay}`.trim();
-        }
-      }
-    } else if (fullName) {
-      // Some sources only expose manufacturer inside the full name.
-      out = fullName;
-    }
-  }
-
-  // Pack size toggle (independent)
   if (opts.includePackSize && packSize) {
-    if (!new RegExp(`\\s${packSize}\\s*$`).test(out)) {
-      out = `${out} ${packSize}`.trim();
+    const escaped = packSize.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`\\s${escaped}\\s*$`).test(out)) {
+      out = `${out} ${packSize}`;
     }
-  }
-
-  // If pack size is OFF and we ended up using fullName, strip trailing pack size
-  if (!opts.includePackSize && fullName && out === fullName) {
-    out = out.replace(/\s+\d+\s*$/g, "").trim();
   }
 
   return out;
 }
 
-export function formatPreparatForTemplate(med: {
-  varenavn: string | null;
-  // Sources differ; support both spellings.
-  navnForStyrke?: string | null;
-  navnFormStyrke?: string | null;
-  produsent?: string | null;
-}): string {
+export function formatPreparatForTemplate(
+  med: {
+    varenavn: string | null;
+    // Sources differ; support both spellings.
+    navnForStyrke?: string | null;
+    navnFormStyrke?: string | null;
+  },
+  // Produsenten tas med slik den står i preparatnavnet; FEST sitt juridiske navn brukes ikke.
+  opts: { includeManufacturer?: boolean } = {},
+): string {
   const normalizeStrengthComparable = (value: string) =>
     value
       .toLowerCase()
@@ -339,7 +273,8 @@ export function formatPreparatForTemplate(med: {
 
   // Only treat comma as a field separator when it is followed by whitespace (", ").
   // This avoids cutting decimal commas like "0,1mg/ml" or "2,5".
-  const head = nfs.replace(/,\s+.*$/, "").trim();
+  const nameAndForm = nfs.replace(/,\s+.*$/, "").trim();
+  const head = opts.includeManufacturer ? nameAndForm : removeProducer(nameAndForm);
 
   // Styrken fjernes før teksten kuttes ved legemiddelformen, ellers kan kuttet dele den i to
   // og la rester stå igjen i navnet. Den legges til igjen til slutt.
@@ -361,7 +296,8 @@ export function formatPreparatForTemplate(med: {
   const beforeForm = headWithoutStrength.split(formStart)[0]?.trim() ?? "";
   const nameFromNfs = beforeForm.replace(/\s+/g, " ").trim();
 
-  const fallbackName = (med.varenavn ?? "").trim();
+  const varenavn = (med.varenavn ?? "").trim();
+  const fallbackName = opts.includeManufacturer ? varenavn : removeProducer(varenavn);
   let rawName = nameFromNfs || fallbackName;
 
   // Drop trailing pack-size tokens that often appear at the end of PIM/HV names.
@@ -376,9 +312,9 @@ export function formatPreparatForTemplate(med: {
     .replace(/\s+/g, " ")
     .trim();
 
-  // Strip manufacturer/company tokens and dosage-form tokens (enterotab/depottab/smeltetab etc.)
-  const withoutManufacturer = rawName ? stripManufacturerFromName(rawName, med.produsent) : "";
-  const name = withoutManufacturer ? stripDosageFormFromName(withoutManufacturer) : "";
+  // Strip dosage-form tokens (enterotab/depottab/smeltetab etc.)
+  const withoutPlaceholder = rawName.replaceAll(REMOVED_PRODUCER, " ").replace(/\s+/g, " ").trim();
+  const name = withoutPlaceholder ? stripDosageFormFromName(withoutPlaceholder) : "";
 
   if (name && strength) {
     const esc = strength.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -932,8 +868,7 @@ export function usePreparatRows() {
       picked: null,
       pickedKey: null,
       baseText: null,
-      fullName: null,
-      manufacturer: null,
+      producerText: null,
       packSize: null,
     },
   ]);
@@ -948,8 +883,7 @@ export function usePreparatRows() {
           picked: null,
           pickedKey: null,
           baseText: null,
-          fullName: null,
-          manufacturer: null,
+          producerText: null,
           packSize: null,
         },
       ];
@@ -967,8 +901,7 @@ export function usePreparatRows() {
               picked: null,
               pickedKey: null,
               baseText: null,
-              fullName: null,
-              manufacturer: null,
+              producerText: null,
               packSize: null,
             },
           ];
@@ -985,8 +918,7 @@ export function usePreparatRows() {
               picked,
               pickedKey: picked ? (pickedKey ?? r.pickedKey ?? picked) : null,
               baseText: picked ? r.baseText : null,
-              fullName: picked ? r.fullName : null,
-              manufacturer: picked ? r.manufacturer : null,
+              producerText: picked ? r.producerText : null,
               packSize: picked ? r.packSize : null,
             }
           : r,
@@ -1003,8 +935,7 @@ export function usePreparatRows() {
         picked: null,
         pickedKey: null,
         baseText: null,
-        fullName: null,
-        manufacturer: null,
+        producerText: null,
         packSize: null,
       },
     ]);
@@ -1017,8 +948,7 @@ export function usePreparatRows() {
         picked: null,
         pickedKey: null,
         baseText: null,
-        fullName: null,
-        manufacturer: null,
+        producerText: null,
         packSize: null,
       },
     ]);
@@ -1030,8 +960,7 @@ export function usePreparatRows() {
       pickedKey?: string | null,
       meta?: {
         baseText?: string | null;
-        fullName?: string | null;
-        manufacturer?: string | null;
+        producerText?: string | null;
         packSize?: string | null;
       },
     ) => {
@@ -1054,8 +983,7 @@ export function usePreparatRows() {
             picked,
             pickedKey: key,
             baseText: meta?.baseText ?? null,
-            fullName: meta?.fullName ?? null,
-            manufacturer: meta?.manufacturer ?? null,
+            producerText: meta?.producerText ?? null,
             packSize: meta?.packSize ?? null,
           },
         ];
@@ -1075,8 +1003,7 @@ export function usePreparatRows() {
               picked: null,
               pickedKey: null,
               baseText: null,
-              fullName: null,
-              manufacturer: null,
+              producerText: null,
               packSize: null,
             },
           ];
@@ -1085,7 +1012,7 @@ export function usePreparatRows() {
 
   const reformatPickedPreparats = useCallback(
     (
-      formatter: (row: Pick<PreparatRow, "picked" | "baseText" | "fullName" | "manufacturer" | "packSize">) =>
+      formatter: (row: Pick<PreparatRow, "picked" | "baseText" | "producerText" | "packSize">) =>
         | string
         | null,
     ) => {

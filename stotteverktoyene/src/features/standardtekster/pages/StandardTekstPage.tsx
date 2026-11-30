@@ -1051,8 +1051,7 @@ export default function StandardTekstPage() {
         formatPreparatRowText(
           {
             baseText: row.baseText,
-            fullName: row.fullName,
-            manufacturer: row.manufacturer,
+            producerText: row.producerText,
             packSize: row.packSize,
           },
           { includeManufacturer, includePackSize },

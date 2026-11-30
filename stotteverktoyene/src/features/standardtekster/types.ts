@@ -34,7 +34,7 @@ export type StandardTekst = {
 
 export type PreparatRow = {
   id: number;
-  // Teksten som settes inn i template (kan være produsent-strippet)
+  // Teksten som settes inn i template (med eller uten produsent)
   picked: string | null;
 
   // Stabil ident (f.eks. varenummer) brukt til dedupe.
@@ -43,7 +43,7 @@ export type PreparatRow = {
 
   // Grunndata som gjør at picked-tekst kan regenereres når toggles endres
   baseText: string | null;
-  fullName: string | null;
-  manufacturer: string | null;
+  // Samme tekst som baseText, men med produsentnavnet fra preparatnavnet
+  producerText: string | null;
   packSize: string | null;
 };
