@@ -46,7 +46,7 @@ import {
 } from "../utils/relevance";
 import { normalizeStandardtekstTitle } from "../utils/standardtekster";
 
-import { replaceFirstName } from "../../standardtekster/utils/content";
+import { removeCompanyName, replaceFirstName } from "../../standardtekster/utils/content";
 import { useAuthUser } from "../../../app/auth/useAuthUser";
 
 const HISTORY_KEY_PREFIX = "interaksjoner_history_v1";
@@ -608,7 +608,7 @@ export default function InteraksjonerPage() {
     async (text: string) => {
       const raw = (text ?? "").trim();
       if (!raw) return;
-      const rendered = replaceFirstName(raw, firstName);
+      const rendered = replaceFirstName(removeCompanyName(raw), firstName);
       try {
         await navigator.clipboard.writeText(rendered);
         showCopySnack("Standardtekst kopiert");
@@ -1202,13 +1202,14 @@ export default function InteraksjonerPage() {
 
                 const linkedWithScore = linkedStandardtekster.map((s) => {
                   const title = normalizeStandardtekstTitle(s);
-                  const copyText =
+                  const copyText = removeCompanyName(
                     (s as any).text ??
-                    (s as any).content ??
-                    (s as any).melding ??
-                    (s as any).body ??
-                    (s as any).template ??
-                    "";
+                      (s as any).content ??
+                      (s as any).melding ??
+                      (s as any).body ??
+                      (s as any).template ??
+                      "",
+                  );
 
                   // Ord-nivå match: merk hvert ord i tittelen hvis den normaliserte
                   // formen finnes blant kandidatordene (også kryss-språk).

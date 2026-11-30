@@ -221,6 +221,23 @@ function applyProducerChoice(text: string, includeProducer: boolean): string {
   return kept.join(" ");
 }
 
+/**
+ * Pakningsstørrelsen som står sist i et PIM/HV-varenavn: "100", "13,5", "30x1",
+ * "2x90x1", "11+42" eller "3x56 doser". Tom streng når navnet ikke slutter med en.
+ * "+" må stå uten mellomrom, ellers leses "SPF 50+ 250" som én størrelse.
+ */
+export function packSizeFromName(name: string): string {
+  const text = (name ?? "").replace(/\s+/g, " ").trim();
+  const match = text.match(
+    /\s(\d+(?:,\d+)?(?:(?:\s*x\s*|\+)\d+(?:,\d+)?)*(?:\s*(?:doser?|stk\.?))?)$/i,
+  );
+  return match?.[1] ?? "";
+}
+
+/** Pakningsstørrelsen til et søketreff. FEST har ingen: et tall sist der er del av navnet. */
+export const packSizeOf = (med: { source?: string; varenavn: string | null }) =>
+  med.source === "FEST" ? "" : packSizeFromName(med.varenavn ?? "");
+
 export function formatPreparatRowText(
   row: {
     baseText: string | null;
@@ -1149,9 +1166,77 @@ export const STANDARDTEKST_TOKEN_DEFS: StandardTekstTokenDef[] = [
   { label: "DATO_MND", insert: "DATO_MND", help: "Måned/år (MM.YYYY)", group: "ANNET" },
 ];
 
+// \b i JavaScript regner ikke æ, ø og å som bokstaver, så «øyedr» ble aldri truffet.
+// Ordgrensene bygges derfor selv.
+const formWord = (pattern: string) =>
+  new RegExp(`(?<![a-zæøå])(?:${pattern})(?![a-zæøå])`);
+
+// Rekkefølgen teller: første treff vinner. Mønstrene dekker både hele ord og
+// forkortelsene i FEST og PIM (enterotab, entkaps, inhpu, nesespr …).
+const FORMULERING_RULES: Array<[RegExp, string]> = [
+  // Doseres i «doser»: inhalasjon, nesespray, injeksjon, krem og liniment.
+  [formWord("inh|inhpulv|inhpu|inhp|inhaer|inhdamp|inhalasjon[a-zæøå]*"), "doser"],
+  [formWord("nesespray|nesesprayer|nesespr|nespr|nese spray"), "doser"],
+  [formWord("(?:depot|auto|inf|infko)?inj(?:su|sub|eksjon[a-zæøå]*)?"), "doser"],
+  [formWord("[a-zæøå]*krem(?:er)?"), "doser"],
+  [formWord("lin|liniment(?:er)?"), "doser"],
+
+  [formWord("depotplaster|depotplastre|depotplast|depotpl"), "depotplaster"],
+  [formWord("tyggegummi"), "tyggegummi"],
+
+  [formWord("(?:depot)?(?:tyggetab|tyggtab|tygtab|tytab|tyggetablett(?:er)?)"), "tyggetablett"],
+  [formWord("enterotab|enttab|etab|enterodepottab|entdeptab|enterotablett(?:er)?"), "enterotablett"],
+  [formWord("depottab|deptab|depotab|detab|dtab|depottablett(?:er)?"), "depottablett"],
+  [formWord("smeltetab|smelttab|smeltab|smtab|velotab|smeltetablett(?:er)?"), "smeltetablett"],
+  [formWord("sublingvaltab|sublingtab|subltab|subtab|sublingvaltablett(?:er)?"), "sublingvaltablett"],
+  [formWord("brusetab|brustab|brutab|brusetablett(?:er)?"), "brusetablett"],
+  [formWord("sugetab|sugetablett(?:er)?"), "sugetablett"],
+  [formWord("vag tab|vagtab|vaginaltab|vaginaltablett(?:er)?"), "vaginaltablett"],
+  [formWord("bukkaltab|bukkaltablett(?:er)?"), "bukkaltablett"],
+  [formWord("tab|tabl|tbl|disptab|tablett(?:er)?"), "tablett"],
+
+  [formWord("enterokaps|enterokap|entkaps|enterokapsel|enterokapsler"), "enterokapsel"],
+  [formWord("depotkaps|depkaps|dkaps|depotkap|depotkapsel|depotkapsler"), "depotkapsel"],
+  [formWord("vag kaps|vaginalkaps|vaginalkapsel|vaginalkapsler"), "vaginalkapsel"],
+  [formWord("kaps|kapsel|kapsler"), "kapsel"],
+
+  [formWord("inf|infk|infko|infkon|infkons|infsu|infusjon(?:er|svæske)?"), "infusjon"],
+  // Flytende preparat til å drikke doseres i ml, som i Lagerbeholdning.
+  [formWord("mikst|mikstur(?:er)?|sirup"), "ml"],
+  [formWord("munnskyllevæske|munnvann"), "munnskyllevæske"],
+  [formWord("rektalvæske"), "rektalvæske"],
+  [formWord("enterogran|enterogranulat"), "enterogranulat"],
+  [formWord("depotgran|depotgranulat"), "depotgranulat"],
+  [formWord("gran|granulat(?:er)?"), "granulat"],
+  [formWord("plaster|plastre"), "plaster"],
+
+  [formWord("(?:depot)?(?:øyedr|oyedr|øyedråper?)"), "øyedråpe"],
+  [formWord("øredr|oredr|øredråper?"), "øredråpe"],
+  [formWord("nesedr|nesedråper?"), "nesedråpe"],
+  [formWord("dr|dråper?"), "dråpe"],
+  [formWord("stikkpille(?:r)?|stikkpil|stikkp|supp"), "stikkpille"],
+  [formWord("vagitorie(?:r)?"), "vagitorie"],
+
+  [formWord("(?:øye|nese|rektal|munn|sink|sår)?salve(?:r)?"), "salve"],
+  [formWord("(?:øye|oral|vag|vaginal|dental|munn|transdermal|rektal|intestinal|periodontal)?gel(?:er)?"), "gel"],
+  [formWord("munnspray|munnspr"), "munnspray"],
+  [formWord("(?:sublingval|hud|transdermal)?spray(?:er)?|sublspray|sublspr"), "spray"],
+  [formWord("pastill(?:er)?"), "pastill"],
+  [formWord("(?:sublingval|bukkal|munnsmeltende )?film"), "film"],
+];
+
+const matchFormulering = (values: unknown[]): string => {
+  const hay = values
+    .map((v) => (typeof v === "string" ? v.toLowerCase() : ""))
+    .filter(Boolean)
+    .join(" ");
+
+  return FORMULERING_RULES.find(([re]) => re.test(hay))?.[1] ?? "";
+};
+
 // Utleder formulering (tablett, kapsel, …) fra et preparat/navn, til FORMULERING-tokenet.
-export const deriveFormuleringBase = (m: any): string => {
-  const texts = [
+export const deriveFormuleringBase = (m: any): string =>
+  matchFormulering([
     m?.navnForStyrke,
     m?.navnFormStyrke,
     m?.nameFormStrength,
@@ -1159,45 +1244,4 @@ export const deriveFormuleringBase = (m: any): string => {
     m?.name,
     m?.displayName,
     m?.label,
-    m?.searchText,
-  ]
-    .map((v) => (typeof v === "string" ? v.toLowerCase() : ""))
-    .filter(Boolean);
-
-  const hay = texts.join(" ");
-
-  const rules: Array<[RegExp, string]> = [
-    [/\bdepotplaster\b|\bdepotplastre\b/, "depotplaster"],
-    [/\btyggetablett\b|\btyggetab\b|\btyggetabletter\b/, "tyggetablett"],
-    [/\bdepottablett\b|\bdepottab\b|\bdepottabletter\b/, "depottablett"],
-    [/\bsmeltetablett\b|\bsmeltetab\b|\bsmeltetabletter\b/, "smeltetablett"],
-    [/\benterotablett\b|\benterotab\b|\benterotabletter\b/, "enterotablett"],
-    [/\bsublingvaltablett\b|\bsublingvaltab\b|\bsublingvaltabletter\b/, "sublingvaltablett"],
-    [/\bbrusetablett\b|\bbrusetab\b|\bbrusetabletter\b/, "brusetablett"],
-    [/\bdepotkapsel\b|\bdepotkaps\b|\bdepotkapsler\b/, "depotkapsel"],
-    [/\bnesespray\b|\bnesesprayer\b/, "nesespray"],
-    [/\bøyedråpe\b|\bøyedr\b|\boyedr\b|\bøyedråper\b/, "øyedråpe"],
-    [/\børedråpe\b|\boredr\b|\børedråper\b/, "øredråpe"],
-    [/\bstikkpille\b|\bstikkpil\b|\bsupp\b|\bstikkpiller\b/, "stikkpille"],
-    [/\binjeksjon\b|\binj\b|\binjeksjoner\b/, "injeksjon"],
-    [/\binfusjon\b|\binf\b|\binfusjoner\b/, "infusjon"],
-    [/\binhalasjonspulver\b|\binh\s*pulv\b|\binhalasjonspulvere\b/, "inhalasjonspulver"],
-    [/\binhalasjonsvæske\b|\binh\s*væske\b|\binhalasjonsvæsker\b/, "inhalasjonsvæske"],
-    [/\bmikstur\b|\bmiksturer\b/, "mikstur"],
-    [/\bgranulat\b|\bgran\b|\bgranulater\b/, "granulat"],
-    [/\bplaster\b|\bplastre\b/, "plaster"],
-    [/\btablett\b|\btab\b|\btabl\b|\btabletter\b/, "tablett"],
-    [/\bkapsel\b|\bkaps\b|\bkapsler\b/, "kapsel"],
-    [/\bdråpe\b|\bdråper\b|\bdr\b/, "dråpe"],
-    [/\bsalve\b|\bsalver\b/, "salve"],
-    [/\bkrem\b|\bkremer\b/, "krem"],
-    [/\bgel\b|\bgeler\b/, "gel"],
-    [/\bspray\b|\bsprayer\b/, "spray"],
-  ];
-
-  for (const [re, plural] of rules) {
-    if (re.test(hay)) return plural;
-  }
-
-  return "";
-};
+  ]) || matchFormulering([m?.searchText]);

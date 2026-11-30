@@ -17,6 +17,7 @@ import {
   updateStandardtekst,
 } from "../../standardtekster/services/standardTeksterApi";
 import { useAuthUser } from "../../../app/auth/Auth";
+import { removeCompanyName } from "../../standardtekster/utils/content";
 
 type Props = {
   open: boolean;
@@ -31,10 +32,10 @@ const FIXED_CATEGORY = "Interaksjon";
 const TEMPLATE_TOP = "Hei, og takk for at du har valgt oss for å få levert reseptvarer. ";
 
 const TEMPLATE_BOTTOM =
-  "Det er mulig at legen allerede har vurdert denne kombinasjonen. Derfor er det viktig at du følger legens forskrivning nøye, og ikke gjør endringer i behandlingen uten å ha avklart det med legen.\n\nTa gjerne kontakt med legen din hvis du er usikker eller ønsker å få videre vurdering.\n\nDenne meldingen er kun ment som informasjon og kan ikke besvares. For praktiske spørsmål, kontakt gjerne vår kundeservice.\n\nVennlig hilsen\nXX, farmasøyt\nFarmasiet";
+  "Det er mulig at legen allerede har vurdert denne kombinasjonen. Derfor er det viktig at du følger legens forskrivning nøye, og ikke gjør endringer i behandlingen uten å ha avklart det med legen.\n\nTa gjerne kontakt med legen din hvis du er usikker eller ønsker å få videre vurdering.\n\nDenne meldingen er kun ment som informasjon og kan ikke besvares. For praktiske spørsmål, kontakt gjerne vår kundeservice.\n\nVennlig hilsen\nXX, farmasøyt";
 
 function extractInteractionTextFromComposed(composed: string) {
-  const raw = (composed ?? "").trim();
+  const raw = removeCompanyName(composed ?? "").trim();
   if (!raw) return "";
 
   const top = TEMPLATE_TOP.trim();
@@ -67,6 +68,7 @@ function stripCommonGreetingAndSignature(middle: string) {
     "Hei, og takk for at du har valgt Farmasiet for levering av reseptbelagte medisiner",
     "Hei, og takk for at du har valgt Farmasiet for levering av reseptvarer.",
     "Hei, og takk for at du har valgt Farmasiet for levering av reseptvarer",
+    "Hei, og takk for bestillingen din.",
   ];
 
   for (const g of greetingVariants) {
@@ -96,7 +98,7 @@ function stripCommonGreetingAndSignature(middle: string) {
 
   // Remove common signature block variants at the end of the middle
   const signatureRegex =
-    /\n*\s*Vennlig hilsen\s*\n\s*.+?,\s*farmasøyt\s*\n\s*Farmasiet\s*$/i;
+    /\n*\s*Vennlig hilsen\s*\n\s*.+?,\s*farmasøyt(?:\s*\n\s*Farmasiet)?\s*$/i;
   if (signatureRegex.test(s)) {
     s = s.replace(signatureRegex, "").replace(/\n+\s*$/g, "").trim();
   }

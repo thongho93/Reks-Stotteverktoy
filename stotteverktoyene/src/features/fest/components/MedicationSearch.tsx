@@ -20,7 +20,7 @@ const SPREADSHEET_EDIT_URL =
 import { festToSearchIndex } from "../mappers/festToSearchIndex";
 import { pimToSearchIndex } from "../mappers/pimToSearchIndex";
 import type { SearchIndexItem } from "../../../utils/types";
-import { formatPreparatForTemplate } from "../../standardtekster/utils/preparat";
+import { formatPreparatForTemplate, packSizeOf } from "../../standardtekster/utils/preparat";
 
 type Med = {
   // Unique key used by UI (prefix with source to avoid collisions)
@@ -70,6 +70,23 @@ type Props = {
   autoPasteNumericClipboard?: boolean;
   resetSignal?: string | number | null;
   accentColor?: string;
+  /** Viser produsent og pakningsstørrelse på hvert treff. */
+  showPackSize?: boolean;
+  /** Legger pakningene foran treffet uten størrelse for samme preparat. */
+  packsFirst?: boolean;
+};
+
+const productLabel = (m: Med) =>
+  formatPreparatForTemplate(m, { includeManufacturer: true }).toLowerCase();
+
+// Pakningene av et preparat sorteres etter størrelse, og treff uten størrelse for det samme
+// preparatet (typisk FEST) flyttes nederst. Rekkefølgen ellers er uendret.
+const putPacksFirst = (scored: ScoredMed[]) => {
+  const size = (x: ScoredMed) => parseFloat(packSizeOf(x.med).replace(",", ".")) || 0;
+  const sorted = [...scored].sort((a, b) => b.score - a.score || size(a) - size(b));
+  const sized = new Set(sorted.filter((x) => packSizeOf(x.med)).map((x) => productLabel(x.med)));
+  const isRedundant = (x: ScoredMed) => !packSizeOf(x.med) && sized.has(productLabel(x.med));
+  return [...sorted.filter((x) => !isRedundant(x)), ...sorted.filter(isRedundant)];
 };
 
 const NOISE_TOKENS = new Set([
@@ -558,6 +575,8 @@ export default function MedicationSearch({
   autoPasteNumericClipboard = false,
   resetSignal = null,
   accentColor,
+  showPackSize = false,
+  packsFirst = false,
 }: Props) {
   const [query, setQuery] = useState("");
   const queryRef = useRef("");
@@ -989,9 +1008,10 @@ export default function MedicationSearch({
     if (restrictToPimOnly && collapsedOut.length === 0) return [];
 
     collapsedOut.sort((a, b) => b.score - a.score);
+    const ordered = packsFirst ? putPacksFirst(collapsedOut) : collapsedOut;
 
-    return collapsedOut.slice(0, maxResults).map((x) => x.med);
-  }, [deferredQuery, maxResults, allItems]);
+    return ordered.slice(0, maxResults).map((x) => x.med);
+  }, [deferredQuery, maxResults, allItems, packsFirst]);
 
   const pickResult = (m: Med) => {
     onPick?.(m);
@@ -1306,9 +1326,19 @@ export default function MedicationSearch({
                       `Reseptgruppe: ${m.reseptgruppe?.trim() || "-"}`,
                     ];
 
+                    const name =
+                      formatPreparatForTemplate(m, { includeManufacturer: showPackSize }) ||
+                      getMedicationDisplayName(m);
+                    const packSize = showPackSize ? packSizeOf(m) : "";
+                    const packLabel = packSize
+                      ? ` · ${packSize}`
+                      : packsFirst
+                        ? " · uten størrelse"
+                        : "";
+
                     return (
                       <ListItemText
-                        primary={`${formatPreparatForTemplate(m) || getMedicationDisplayName(m)}${
+                        primary={`${name}${packLabel}${
                           m.farmaloggNumber ? ` (${m.farmaloggNumber})` : ""
                         }`}
                         secondary={secondaryParts.join(" • ")}
