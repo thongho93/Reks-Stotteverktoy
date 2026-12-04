@@ -1,6 +1,9 @@
 import * as React from "react";
 import { Box, Tab, Tabs, Typography } from "@mui/material";
+import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 import { pageFrameSx } from "../../app/pageLayout";
+import { NAV_COLORS } from "../../app/navIcons";
+import { AccentSelection } from "../../styles/AccentSelection";
 
 const SPREADSHEET_IFRAME_SRC = import.meta.env.VITE_REKSPERT_SPREADSHEET_IFRAME_SRC as
   | string
@@ -31,7 +34,39 @@ function sheetSrc(base: string, gid: string): string {
   }
 }
 
+/** Siden har samme farge som Rekspert i menyen: tittel, faner, markering og bakgrunn. */
 export default function RekspertPage() {
+  const baseTheme = useTheme();
+  const isDark = baseTheme.palette.mode === "dark";
+  const rekspertTheme = React.useMemo(
+    () =>
+      createTheme(baseTheme, {
+        palette: { primary: baseTheme.palette.augmentColor({ color: { main: NAV_COLORS.rekspert.color } }) },
+      }),
+    [baseTheme],
+  );
+  return (
+    <ThemeProvider theme={rekspertTheme}>
+      <AccentSelection />
+      <Box
+        aria-hidden
+        sx={{
+          position: "fixed",
+          inset: 0,
+          zIndex: -1,
+          pointerEvents: "none",
+          bgcolor: isDark ? "#070E14" : "#F2FAFD",
+          backgroundImage: isDark
+            ? "radial-gradient(circle at 8% -12%, rgba(0,163,215,0.13) 0%, rgba(0,163,215,0) 40%), radial-gradient(circle at 94% -4%, rgba(7,130,168,0.10) 0%, rgba(7,130,168,0) 34%)"
+            : "radial-gradient(circle at 8% -12%, rgba(0,163,215,0.14) 0%, rgba(0,163,215,0) 40%), radial-gradient(circle at 94% -4%, rgba(7,130,168,0.10) 0%, rgba(7,130,168,0) 34%)",
+        }}
+      />
+      <RekspertContent />
+    </ThemeProvider>
+  );
+}
+
+function RekspertContent() {
   const [gid, setGid] = React.useState<string>(SHEETS[0].gid);
 
   return (
@@ -49,7 +84,7 @@ export default function RekspertPage() {
           borderColor: "divider",
         }}
       >
-        <Typography component="h1" sx={{ fontSize: "1.25rem", fontWeight: 600, lineHeight: 1.2 }}>
+        <Typography component="h1" sx={{ fontSize: "1.25rem", fontWeight: 600, lineHeight: 1.2, color: "primary.light" }}>
           Rekspert
         </Typography>
         {hasSpreadsheet && (
@@ -79,7 +114,7 @@ export default function RekspertPage() {
             borderRadius: 2,
             overflow: "hidden",
             border: "1px solid",
-            borderColor: "divider",
+            borderColor: (theme) => alpha(theme.palette.primary.main, 0.35),
             bgcolor: "background.paper",
           }}
         >
