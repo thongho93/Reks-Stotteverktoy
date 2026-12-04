@@ -572,6 +572,7 @@ function NotesContent() {
             inputRef={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setQuery("")}
             placeholder="Søk i notater eller #tag"
             fullWidth
             inputProps={{ "aria-label": "Søk i notater" }}
