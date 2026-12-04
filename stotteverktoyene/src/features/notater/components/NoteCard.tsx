@@ -311,7 +311,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
               whiteSpace: "pre-line",
               wordBreak: "break-word",
               display: "-webkit-box",
-              WebkitLineClamp: 6,
+              WebkitLineClamp: 5,
               WebkitBoxOrient: "vertical",
               overflow: "hidden",
             }}
@@ -321,6 +321,8 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
         )
       )}
 
+      {/* Metadata nederst: tagger, påminnelse og bunnlinje står på samme linje på tvers av kort */}
+      <Box sx={{ mt: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
       {/* Tags */}
       {note.tags.length > 0 && (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
@@ -400,7 +402,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
       )}
 
       {/* Bunn: dato + handlinger */}
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: "auto", pt: 0.25, minHeight: 32 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pt: 0.25, minHeight: 32 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="caption" color="text.secondary" sx={{ opacity: 0.85 }}>
             {formatNoteDate(note.updatedAtMs)}
@@ -489,6 +491,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
             </Tooltip>
           </Box>
         )}
+      </Box>
       </Box>
 
       <Menu

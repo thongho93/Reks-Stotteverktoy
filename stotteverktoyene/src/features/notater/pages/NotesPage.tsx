@@ -6,7 +6,6 @@ import {
   Chip,
   IconButton,
   InputBase,
-  Paper,
   Skeleton,
   Snackbar,
   Switch,
@@ -50,6 +49,9 @@ type Toast = {
 };
 
 const ONE_CLICK_STORAGE_KEY = "notater.oneClickCopy";
+
+/** Antall tagger som vises i filterlinjen før resten samles bak «+N flere». */
+const MAX_VISIBLE_TAGS = 6;
 
 /** «Ett klikk kopierer» huskes per nettleser. Standard: på. */
 function useOneClickCopyPreference(): [boolean, (value: boolean) => void] {
@@ -199,6 +201,14 @@ function NotesContent() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "nb-NO"));
   }, [notes]);
   const allTags = React.useMemo(() => tagCounts.map(([tag]) => tag), [tagCounts]);
+  const [showAllTags, setShowAllTags] = React.useState(false);
+  // Viser de mest brukte taggene; aktiv tagg vises alltid.
+  const visibleTags = React.useMemo(() => {
+    if (showAllTags || tagCounts.length <= MAX_VISIBLE_TAGS) return tagCounts;
+    const top = tagCounts.slice(0, MAX_VISIBLE_TAGS);
+    const active = activeTag ? tagCounts.find(([tag]) => tag === activeTag) : undefined;
+    return active && !top.includes(active) ? [...top, active] : top;
+  }, [tagCounts, showAllTags, activeTag]);
   const favoriteCount = React.useMemo(() => notes.filter((n) => n.isFavorite).length, [notes]);
 
   const filtered = React.useMemo(
@@ -524,21 +534,20 @@ function NotesContent() {
       {/* Topplinje */}
       <Box
         sx={{
-          display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr minmax(0, 360px) 1fr" },
+          display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
-          gap: { xs: 1.25, md: 2 },
-          px: { xs: 2, md: 3 },
+          columnGap: 2,
+          rowGap: 1,
+          px: 0,
           pt: 0.75,
           pb: 1.25,
-          bgcolor: "background.paper",
-          borderRadius: "4px 4px 0 0",
           borderBottom: "1px solid",
           borderColor: "divider",
           color: "#B07FD4",
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
           <NotesHeaderIcon />
           <Typography component="h1" sx={{ fontSize: "1.25rem", fontWeight: 600, color: "inherit", lineHeight: 1.2 }}>
             Mine notater
@@ -550,8 +559,10 @@ function NotesContent() {
             display: "flex",
             alignItems: "center",
             gap: 1,
-            width: "100%",
-            gridColumn: { md: 2 },
+            flex: "1 1 220px",
+            minWidth: 0,
+            maxWidth: 420,
+            mx: { md: "auto" },
             px: 1.5,
             py: 0.5,
             borderRadius: 999,
@@ -609,10 +620,9 @@ function NotesContent() {
             sx={{
               display: "flex",
               alignItems: "center",
-              justifySelf: { xs: "start", md: "end" },
-              width: "fit-content",
+              flexShrink: 0,
+              ml: "auto",
               gap: 0.5,
-              gridColumn: { md: 3 },
               color: "text.secondary",
               userSelect: "none",
             }}
@@ -630,7 +640,7 @@ function NotesContent() {
         </Tooltip>
       </Box>
 
-      <Paper sx={{ p: { xs: 2, md: 3 }, borderRadius: "0 0 4px 4px", mt: 0, boxShadow: (t) => t.shadows[1] }}>
+      <Box sx={{ pt: { xs: 1.5, md: 2 } }}>
         {error && (
           <Alert severity="error" onClose={() => setError(null)} sx={{ mb: 2 }}>
             {error}
@@ -639,7 +649,7 @@ function NotesContent() {
 
         <Box sx={{ display: "flex", gap: 3, alignItems: "flex-start" }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Box sx={{ maxWidth: 520, mx: "auto", mb: 2.5, display: showTrash ? "none" : "block" }}>
+            <Box sx={{ maxWidth: 520, mx: "auto", mb: 1.5, display: showTrash ? "none" : "block" }}>
               <QuickComposer
                 ref={composerRef}
                 tagSuggestions={allTags}
@@ -661,11 +671,9 @@ function NotesContent() {
                 sx={{
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: 0.75,
-                  mb: 2.5,
-                  overflowX: "auto",
-                  pb: 0.5,
-                  scrollbarWidth: "thin",
+                  mb: 2,
                 }}
                 role="group"
                 aria-label="Filtrer notater"
@@ -691,7 +699,7 @@ function NotesContent() {
                     sx={{ fontWeight: 600, flexShrink: 0 }}
                   />
                 )}
-                {tagCounts.map(([tag, count]) => (
+                {visibleTags.map(([tag, count]) => (
                   <Chip
                     key={tag}
                     label={`#${tag} · ${count}`}
@@ -703,6 +711,16 @@ function NotesContent() {
                     sx={{ fontWeight: 500, flexShrink: 0 }}
                   />
                 ))}
+                {tagCounts.length > MAX_VISIBLE_TAGS && (
+                  <Chip
+                    label={showAllTags ? "Færre" : `+${tagCounts.length - visibleTags.length} flere`}
+                    size="small"
+                    clickable
+                    variant="outlined"
+                    onClick={() => setShowAllTags((v) => !v)}
+                    sx={{ fontWeight: 600, flexShrink: 0, color: "text.secondary" }}
+                  />
+                )}
                 <Chip
                   icon={<DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />}
                   label={`Slettede · ${trash.length}`}
@@ -822,7 +840,7 @@ function NotesContent() {
             />
           )}
         </Box>
-      </Paper>
+      </Box>
 
       <Snackbar
         key={toast?.key}
