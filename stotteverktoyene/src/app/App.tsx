@@ -16,7 +16,7 @@ import { alpha, type Theme } from "@mui/material/styles";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import AppUpdater from "./AppUpdater";
 import { RequireAuth } from "./auth/RequireAuth";
-import { logUsage, type UsagePage } from "../shared/services/usage";
+import { installCopyTracking, logUsage, type UsagePage } from "../shared/services/usage";
 import { useAuthUser } from "./auth/useAuthUser";
 import { GlobalSearch } from "../features/commandpalette/GlobalSearch";
 import { useGlobalSearchHotkey } from "../features/commandpalette/useGlobalSearchHotkey";
@@ -811,6 +811,7 @@ function Layout() {
 
   React.useEffect(() => {
     logUsage("app_open");
+    installCopyTracking();
   }, []);
 
   React.useEffect(() => {

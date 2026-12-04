@@ -56,6 +56,44 @@ type PathUsageRow = {
   uniqueUsers: number;
 };
 
+type ItemRow = {
+  key: string;
+  feature: string;
+  label: string;
+  views: number;
+  copies: number;
+  users: number;
+  copyUsers: number;
+};
+
+type ActionRow = { feature: string; action: string; count: number };
+
+type DetailStats = {
+  items: ItemRow[];
+  actions: ActionRow[];
+  copyPages: { path: string; count: number }[];
+};
+
+const EMPTY_DETAIL: DetailStats = { items: [], actions: [], copyPages: [] };
+
+const FEATURE_NAMES: Record<string, string> = {
+  home: "Forsiden",
+  omeq: "OMEQ-beregning",
+  lagerbeholdning: "Lagerbeholdning",
+  standardtekster: "Standardtekster",
+  interaksjoner: "Interaksjonssøk",
+  produktograd: "Produkt og råd",
+  anbrudd: "Innkjøp og anbrudd",
+  produktskjema: "Produktskjema",
+  tilbakemelding: "Notater",
+  profil: "Profil",
+  statistikk: "Statistikk",
+  rekspert: "Rekspert",
+  other: "Annet",
+};
+
+const ACTION_NAMES: Record<string, string> = { view: "Sett på", copy: "Kopiert", search: "Søkt" };
+
 type PeriodTotals = {
   pageViews: number;
   copies: number;
@@ -371,10 +409,102 @@ function readPathLabels(data: Record<string, unknown>): Record<string, string> {
   };
 }
 
+// items.<funksjon>__<id> = { feature, label, view, copy } og actionCounts.<funksjon>.<handling>,
+// skrevet av logItem/logAction i shared/services/usage.ts.
+function parseItems(raw: unknown): { key: string; feature: string; label: string; views: number; copies: number }[] {
+  if (!raw || typeof raw !== "object") return [];
+  const out: { key: string; feature: string; label: string; views: number; copies: number }[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const v = value as Record<string, unknown>;
+    const feature = typeof v.feature === "string" ? v.feature : key.split("__")[0];
+    const label = typeof v.label === "string" && v.label.trim() ? v.label.trim() : key.split("__").slice(1).join("__") || key;
+    const views = asCount(v.view);
+    const copies = asCount(v.copy);
+    if (views || copies) out.push({ key, feature, label, views, copies });
+  }
+  return out;
+}
+
+function parseActionCounts(raw: unknown): ActionRow[] {
+  if (!raw || typeof raw !== "object") return [];
+  const out: ActionRow[] = [];
+  for (const [feature, actions] of Object.entries(raw as Record<string, unknown>)) {
+    if (!actions || typeof actions !== "object") continue;
+    for (const [action, value] of Object.entries(actions as Record<string, unknown>)) {
+      const count = asCount(value);
+      if (count) out.push({ feature, action, count });
+    }
+  }
+  return out;
+}
+
 function pathFromCounterKey(pathKey: string): string {
   if (!pathKey || pathKey === "root") return "/";
   const reconstructed = pathKey.replace(/__/g, "/").replace(/_/g, "-");
   return reconstructed.startsWith("/") ? reconstructed : `/${reconstructed}`;
+}
+
+function featureName(feature: string) {
+  return FEATURE_NAMES[feature] ?? feature;
+}
+
+function TopItemsTable({
+  title,
+  subtitle,
+  rows,
+  amount,
+  usersOf,
+  amountLabel,
+  loading,
+  numberFormatter,
+}: {
+  title: string;
+  subtitle: string;
+  rows: ItemRow[];
+  amount: (row: ItemRow) => number;
+  usersOf: (row: ItemRow) => number;
+  amountLabel: string;
+  loading: boolean;
+  numberFormatter: Intl.NumberFormat;
+}) {
+  return (
+    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
+      <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
+        <Typography variant="h6">{title}</Typography>
+        <Typography variant="caption" color="text.secondary">
+          {subtitle}
+        </Typography>
+      </Box>
+      <TableContainer>
+        <Table size="small" aria-label={title} stickyHeader>
+          <TableHead>
+            <TableRow>
+              <TableCell>Navn</TableCell>
+              <TableCell>Funksjon</TableCell>
+              <TableCell align="center">{amountLabel}</TableCell>
+              <TableCell align="center">Brukere</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.key} hover>
+                <TableCell>{r.label}</TableCell>
+                <TableCell>{featureName(r.feature)}</TableCell>
+                <TableCell align="center">{numberFormatter.format(amount(r))}</TableCell>
+                <TableCell align="center">{numberFormatter.format(usersOf(r))}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+      {!loading && rows.length === 0 && (
+        <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
+          Ingen data i valgt periode.
+        </Typography>
+      )}
+    </Paper>
+  );
 }
 
 export default function StatistikkPage() {
@@ -387,6 +517,7 @@ export default function StatistikkPage() {
 
   const [rows, setRows] = React.useState<TotalsRow[]>([]);
   const [pathRows, setPathRows] = React.useState<PathUsageRow[]>([]);
+  const [detail, setDetail] = React.useState<DetailStats>(EMPTY_DETAIL);
   const [aggregatedUsers, setAggregatedUsers] = React.useState<UserAggRow[]>([]);
   const [periodTotals, setPeriodTotals] = React.useState<PeriodTotals>(EMPTY_PERIOD_TOTALS);
 
@@ -448,6 +579,7 @@ export default function StatistikkPage() {
       if (!from || !to) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setLoadingTotals(false);
@@ -461,6 +593,7 @@ export default function StatistikkPage() {
       if (!isValidDate(fromDate) || !isValidDate(toDate)) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setError("Ugyldig datoformat. Bruk dato-velgeren (yyyy-mm-dd).");
@@ -472,6 +605,7 @@ export default function StatistikkPage() {
       if (fromDate > toDate) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setError("Fra-dato kan ikke være etter til-dato.");
@@ -484,6 +618,7 @@ export default function StatistikkPage() {
       if (!range) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setError("Ingen gyldig periode valgt.");
@@ -530,6 +665,10 @@ export default function StatistikkPage() {
         sessions: 0,
       };
 
+      const itemAgg = new Map<string, ItemRow & { userSet: Set<string>; copyUserSet: Set<string> }>();
+      const actionAgg = new Map<string, ActionRow>();
+      const copiesByPath = new Map<string, number>();
+
       const pageViewsByPath = new Map<string, number>();
       const uniqueUsersByPath = new Map<string, Set<string>>();
       const pathLabelsByKey = new Map<string, string>();
@@ -569,6 +708,28 @@ export default function StatistikkPage() {
               const usersForPath = uniqueUsersByPath.get(pathKey) ?? new Set<string>();
               usersForPath.add(uid);
               uniqueUsersByPath.set(pathKey, usersForPath);
+              if (pathLabels[pathKey]) pathLabelsByKey.set(pathKey, pathLabels[pathKey]);
+            }
+
+            for (const it of parseItems(data.items)) {
+              const prev = itemAgg.get(it.key) ?? { ...it, views: 0, copies: 0, users: 0, copyUsers: 0, userSet: new Set<string>(), copyUserSet: new Set<string>() };
+              prev.views += it.views;
+              prev.copies += it.copies;
+              if (it.views > 0) prev.userSet.add(uid);
+              if (it.copies > 0) prev.copyUserSet.add(uid);
+              if (it.label) prev.label = it.label;
+              itemAgg.set(it.key, prev);
+            }
+
+            for (const a of parseActionCounts(data.actionCounts)) {
+              const key = `${a.feature}:${a.action}`;
+              const prev = actionAgg.get(key) ?? { ...a, count: 0 };
+              prev.count += a.count;
+              actionAgg.set(key, prev);
+            }
+
+            for (const [pathKey, count] of Object.entries(parsePathCounterMap(data.copiesByPath))) {
+              copiesByPath.set(pathKey, (copiesByPath.get(pathKey) ?? 0) + count);
               if (pathLabels[pathKey]) pathLabelsByKey.set(pathKey, pathLabels[pathKey]);
             }
 
@@ -674,6 +835,14 @@ export default function StatistikkPage() {
 
       setPathRows(pathUsageRows);
 
+      setDetail({
+        items: [...itemAgg.values()].map(({ userSet, copyUserSet, ...row }) => ({ ...row, users: userSet.size, copyUsers: copyUserSet.size })),
+        actions: [...actionAgg.values()].sort((a, b) => b.count - a.count),
+        copyPages: [...copiesByPath.entries()]
+          .map(([pathKey, count]) => ({ path: pathLabelsByKey.get(pathKey) ?? pathFromCounterKey(pathKey), count }))
+          .sort((a, b) => b.count - a.count),
+      });
+
       return;
     } catch (e: unknown) {
       const message =
@@ -683,6 +852,7 @@ export default function StatistikkPage() {
       setError(message);
       setRows([]);
       setPathRows([]);
+      setDetail(EMPTY_DETAIL);
       setAggregatedUsers([]);
       setPeriodTotals(EMPTY_PERIOD_TOTALS);
       setLoadingTotals(false);
@@ -707,6 +877,15 @@ export default function StatistikkPage() {
       { pageViews: 0, copies: 0 }
     );
   }, [rows]);
+
+  const topViewed = React.useMemo(
+    () => detail.items.filter((i) => i.views > 0).sort((a, b) => b.views - a.views).slice(0, 10),
+    [detail.items]
+  );
+  const topCopied = React.useMemo(
+    () => detail.items.filter((i) => i.copies > 0).sort((a, b) => b.copies - a.copies).slice(0, 10),
+    [detail.items]
+  );
 
   const visibleUsers = React.useMemo(() => {
     return showAllUsers ? aggregatedUsers : aggregatedUsers.slice(0, 5);
@@ -1023,6 +1202,113 @@ export default function StatistikkPage() {
                 {!loadingTotals && !error && pathRows.length === 0 && (
                   <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
                     Ingen path-data i valgt periode.
+                  </Typography>
+                )}
+              </Paper>
+            </Box>
+
+            <Box
+              sx={{
+                mt: 2,
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+                gap: 2,
+                alignItems: "start",
+              }}
+            >
+              <TopItemsTable
+                title="Mest sett på"
+                subtitle="Produkter, råd, faner og interaksjoner brukerne har åpnet"
+                rows={topViewed}
+                amount={(r) => r.views}
+                usersOf={(r) => r.users}
+                amountLabel="Visninger"
+                loading={loadingTotals}
+                numberFormatter={numberFormatter}
+              />
+              <TopItemsTable
+                title="Mest kopiert"
+                subtitle="Hva brukerne faktisk har kopiert"
+                rows={topCopied}
+                amount={(r) => r.copies}
+                usersOf={(r) => r.copyUsers}
+                amountLabel="Kopieringer"
+                loading={loadingTotals}
+                numberFormatter={numberFormatter}
+              />
+            </Box>
+
+            <Box
+              sx={{
+                mt: 2,
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+                gap: 2,
+                alignItems: "start",
+              }}
+            >
+              <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
+                <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
+                  <Typography variant="h6">Hva brukes appen til</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Handlinger per funksjon
+                  </Typography>
+                </Box>
+                <TableContainer>
+                  <Table size="small" aria-label="handlinger per funksjon" stickyHeader>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Funksjon</TableCell>
+                        <TableCell>Handling</TableCell>
+                        <TableCell align="center">Antall</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {detail.actions.slice(0, 15).map((a) => (
+                        <TableRow key={`${a.feature}:${a.action}`} hover>
+                          <TableCell>{featureName(a.feature)}</TableCell>
+                          <TableCell>{ACTION_NAMES[a.action] ?? a.action}</TableCell>
+                          <TableCell align="center">{numberFormatter.format(a.count)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                {!loadingTotals && detail.actions.length === 0 && (
+                  <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
+                    Ingen data i valgt periode.
+                  </Typography>
+                )}
+              </Paper>
+
+              <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
+                <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
+                  <Typography variant="h6">Kopiert per side</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Alle kopieringer til utklippstavlen, uten innhold
+                  </Typography>
+                </Box>
+                <TableContainer>
+                  <Table size="small" aria-label="kopiert per side" stickyHeader>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Side</TableCell>
+                        <TableCell align="center">Kopieringer</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {detail.copyPages.slice(0, 15).map((r) => (
+                        <TableRow key={r.path} hover>
+                          <TableCell sx={{ fontFamily: "monospace", fontSize: 13 }}>{r.path}</TableCell>
+                          <TableCell align="center">{numberFormatter.format(r.count)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                {!loadingTotals && detail.copyPages.length === 0 && (
+                  <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
+                    Ingen data i valgt periode.
                   </Typography>
                 )}
               </Paper>

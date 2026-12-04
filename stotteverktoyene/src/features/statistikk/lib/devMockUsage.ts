@@ -16,6 +16,31 @@ const MOCK_PATHS: { key: string; label: string; weight: number }[] = [
   { key: "tilbakemelding", label: "/tilbakemelding", weight: 1 },
 ];
 
+// Oppdiktede enkeltelementer, i samme form som logItem skriver dem (items.<funksjon>__<id>).
+const MOCK_ITEMS: { feature: string; id: string; label: string; weight: number }[] = [
+  { feature: "produktograd", id: "rad__ibuprofen", label: "Ibuprofen", weight: 6 },
+  { feature: "produktograd", id: "rad__paracetamol", label: "Paracetamol", weight: 6 },
+  { feature: "produktograd", id: "rad__cetirizin", label: "Cetirizin", weight: 4 },
+  { feature: "produktograd", id: "rad__omeprazol", label: "Omeprazol", weight: 3 },
+  { feature: "produktograd", id: "naering__calogen", label: "Calogen", weight: 3 },
+  { feature: "produktograd", id: "naering__fresubin", label: "Fresubin 2 kcal", weight: 2 },
+  { feature: "produktograd", id: "fane__nutrition", label: "Næringsmidler", weight: 4 },
+  { feature: "produktograd", id: "fane__melk", label: "Melkeerstatning", weight: 3 },
+  { feature: "interaksjoner", id: "warfarin+ibuprofen", label: "Warfarin + Ibuprofen", weight: 5 },
+  { feature: "interaksjoner", id: "simvastatin+klaritromycin", label: "Simvastatin + Klaritromycin", weight: 3 },
+  { feature: "interaksjoner", id: "metoprolol+fluoksetin", label: "Metoprolol + Fluoksetin", weight: 2 },
+];
+
+function pickWeighted<T extends { weight: number }>(list: T[], rand: () => number): T {
+  const total = list.reduce((sum, p) => sum + p.weight, 0);
+  let r = rand() * total;
+  for (const p of list) {
+    r -= p.weight;
+    if (r <= 0) return p;
+  }
+  return list[0];
+}
+
 function hashString(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -89,7 +114,42 @@ export function buildMockUsageDay(dateKey: string): MockUsageDoc[] {
         }
       : { pageViewsByPath, pathLabels };
 
-    docs.push({ id: user.uid, data: { ...base, ...pathFields } });
+    // Enkeltelementer og handlinger. «copies» er nå alle kopieringer i appen.
+    const items: Record<string, { feature: string; label: string; view?: number; copy?: number }> = {};
+    const actionCounts: Record<string, Record<string, number>> = {};
+    const bump = (feature: string, action: string) => {
+      actionCounts[feature] = { ...actionCounts[feature], [action]: (actionCounts[feature]?.[action] ?? 0) + 1 };
+    };
+
+    const itemViews = Math.max(1, Math.round(visits * 0.6));
+    for (let i = 0; i < itemViews; i++) {
+      const it = pickWeighted(MOCK_ITEMS, rand);
+      const entry = items[it.id] ?? { feature: it.feature, label: it.label };
+      entry.view = (entry.view ?? 0) + 1;
+      items[it.id] = entry;
+      bump(it.feature, "view");
+    }
+
+    const copyCount = base.copies;
+    const copiesByPath: Record<string, number> = {};
+    for (let i = 0; i < copyCount; i++) {
+      const it = pickWeighted(MOCK_ITEMS.filter((m) => m.id.startsWith("rad__") || m.feature === "interaksjoner"), rand);
+      const entry = items[it.id] ?? { feature: it.feature, label: it.label };
+      entry.copy = (entry.copy ?? 0) + 1;
+      items[it.id] = entry;
+      bump(it.feature, "copy");
+      const pathKey = it.feature === "interaksjoner" ? "interaksjoner" : "produkt-og-rad";
+      copiesByPath[pathKey] = (copiesByPath[pathKey] ?? 0) + 1;
+      pathLabels[pathKey] = "/" + pathKey;
+    }
+
+    const detailFields: Record<string, unknown> = { items, actionCounts, copiesByPath };
+    if (legacy) {
+      // pathLabels fra kopiering må med i det eldre formatet også.
+      for (const [k, v] of Object.entries(pathLabels)) pathFields[`pathLabels.${k}`] = v;
+    }
+
+    docs.push({ id: user.uid, data: { ...base, ...pathFields, ...detailFields } });
   }
 
   return docs;

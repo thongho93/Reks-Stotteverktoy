@@ -47,7 +47,8 @@ function mapEventToField(event: UsageEventType): string {
     case "standardtekst_open":
       return "standardtekstOpens";
     case "standardtekst_copy":
-      return "copies";
+      // «copies» telles for hele appen av installCopyTracking(); dette er bare standardtekster.
+      return "standardtekstCopies";
     case "search_standardtekster":
       return "searches";
     default:
@@ -252,4 +253,134 @@ export async function logUsage(event: UsageEventType, data?: UsageEventMetadata)
     // eslint-disable-next-line no-console
     console.warn("[usage] Kunne ikke logge bruk:", error);
   }
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Detaljert bruk: hva brukerne ser på og kopierer.
+//
+// Alt skrives som nøstede kart i samme dagsdokument som logUsage (usage_daily/{dato}/users/{uid}),
+// så Firestore-reglene trenger ingen endring og statistikksiden får dataene uten ekstra lesinger.
+//   actionCounts.<funksjon>.<handling>   teller handlinger per funksjon
+//   items.<funksjon>__<id>               teller visninger/kopieringer av ett enkeltelement
+//   copiesByPath.<sti>                   kopieringer per side
+// Det logges aldri fritekst brukeren har skrevet (søketekster, notater, kundeopplysninger).
+// Bare identifikatorer og navn på ting fra kataloger (produkter, tekster, legemidler) logges.
+// ---------------------------------------------------------------------------------------
+
+const MAX_LABEL_LENGTH = 80;
+
+export function usagePageFromPath(pathname: string): UsagePage {
+  const p = normalizeUsagePath(pathname);
+  if (p === "/") return "home";
+  if (p.startsWith("/omeq")) return "omeq";
+  if (p.startsWith("/lagerbeholdning")) return "lagerbeholdning";
+  if (p.startsWith("/standardtekster")) return "standardtekster";
+  if (p.startsWith("/interaksjoner")) return "interaksjoner";
+  if (p.startsWith("/produkt-og-rad")) return "produktograd";
+  if (p.startsWith("/profil")) return "profil";
+  if (p.startsWith("/statistikk")) return "statistikk";
+  if (p.startsWith("/produktskjema")) return "produktskjema";
+  if (p.startsWith("/tilbakemelding")) return "tilbakemelding";
+  if (p.startsWith("/anbrudd")) return "anbrudd";
+  if (p.startsWith("/rekspert")) return "rekspert";
+  return "other";
+}
+
+function itemKeyFor(feature: UsagePage, itemId: string): string {
+  const safe = itemId.trim().replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100);
+  return `${feature}__${safe || "ukjent"}`;
+}
+
+async function writeDailyUserDoc(fields: Record<string, unknown>) {
+  const user = auth.currentUser;
+  if (!user) return;
+
+  const firstName = await getFirstName(user.uid);
+
+  try {
+    await setDoc(
+      doc(db, "usage_daily", getTodayKey(), "users", user.uid),
+      {
+        uid: user.uid,
+        ...(firstName ? { firstName } : {}),
+        ...fields,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    // Usage logging should never break the user flow.
+    console.warn("[usage] Kunne ikke logge bruk:", error);
+  }
+}
+
+/** Teller en handling i en funksjon, for eksempel logAction("omeq", "beregning"). */
+export function logAction(feature: UsagePage, action: string) {
+  return writeDailyUserDoc({ actionCounts: { [feature]: { [action]: increment(1) } } });
+}
+
+/**
+ * Teller at et enkeltelement ble sett på ("view") eller kopiert ("copy"), med et navn som kan
+ * vises i statistikken. Kopieringer telles ellers av installCopyTracking(), så "copy" her
+ * oppdaterer bare elementet og teller ikke kopieringen en gang til.
+ */
+export function logItem(feature: UsagePage, action: "view" | "copy", itemId: string, label?: string) {
+  if (!itemId) return Promise.resolve();
+
+  const cleanLabel = (label ?? "").trim().slice(0, MAX_LABEL_LENGTH);
+  const fields: Record<string, unknown> = {
+    items: {
+      [itemKeyFor(feature, itemId)]: {
+        feature,
+        ...(cleanLabel ? { label: cleanLabel } : {}),
+        [action]: increment(1),
+      },
+    },
+  };
+
+  if (action !== "copy") {
+    fields.actionCounts = { [feature]: { [action]: increment(1) } };
+  }
+
+  return writeDailyUserDoc(fields);
+}
+
+let copyTrackingInstalled = false;
+
+function recordCopy() {
+  if (typeof window === "undefined") return;
+  const feature = usagePageFromPath(window.location.pathname);
+  const path = normalizeUsagePath(window.location.pathname);
+  const pathKey = usagePathToCounterKey(path);
+
+  void writeDailyUserDoc({
+    copies: increment(1),
+    actionCounts: { [feature]: { copy: increment(1) } },
+    copiesByPath: { [pathKey]: increment(1) },
+    pathLabels: { [pathKey]: path },
+  });
+}
+
+/**
+ * Teller hver vellykkede kopiering til utklippstavlen i hele appen (navigator.clipboard), per side.
+ * Innholdet som kopieres leses aldri. Kalles én gang når appen starter.
+ */
+export function installCopyTracking() {
+  if (copyTrackingInstalled || typeof navigator === "undefined" || !navigator.clipboard) return;
+  copyTrackingInstalled = true;
+
+  const clipboard = navigator.clipboard;
+  const wrap = (name: "writeText" | "write") => {
+    const original = clipboard[name]?.bind(clipboard) as ((...args: unknown[]) => Promise<void>) | undefined;
+    if (!original) return;
+    (clipboard as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+      const result = original(...args);
+      result.then(recordCopy, () => undefined);
+      return result;
+    };
+  };
+
+  wrap("writeText");
+  wrap("write");
 }

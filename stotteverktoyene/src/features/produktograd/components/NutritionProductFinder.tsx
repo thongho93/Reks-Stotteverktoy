@@ -3,6 +3,7 @@ import { Dialog, GlobalStyles as CssVars, useTheme } from "@mui/material";
 import { nutritionProducts, type NutritionProduct } from "../data/nutritionProducts";
 import { buildVariantMap, type CatalogProduct, type VariantInfo } from "../data/nutritionVariants";
 import { MK, MK_DARK_VARS, MK_LIGHT_VARS } from "./melkeTheme";
+import { logItem } from "../../../shared/services/usage";
 
 // ─── Etiketter og grupper ────────────────────────────────────────────────────
 type GroupKey = "cond" | "prop" | "age" | "cat";
@@ -878,6 +879,7 @@ export default function NutritionProductFinder({ catalogProducts = [] }: { catal
   );
 
   const copyText = (text: string, key: string) => {
+    if (selectedItem) void logItem("produktograd", "copy", `naering__${selectedItem.p.id}`, selectedItem.p.name);
     void navigator.clipboard?.writeText(text).then(() => setCopiedVnr(key)).catch(() => undefined);
   };
 
@@ -1032,7 +1034,10 @@ export default function NutritionProductFinder({ catalogProducts = [] }: { catal
             <ProductRow
               key={item.p.id}
               item={item}
-              onOpen={() => setSelectedId(item.p.id)}
+              onOpen={() => {
+                setSelectedId(item.p.id);
+                void logItem("produktograd", "view", `naering__${item.p.id}`, item.p.name);
+              }}
             />
           ))}
         </ul>
