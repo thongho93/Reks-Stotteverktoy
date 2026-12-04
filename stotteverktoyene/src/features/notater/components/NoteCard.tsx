@@ -29,7 +29,7 @@ import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import VerticalAlignTopRoundedIcon from "@mui/icons-material/VerticalAlignTopRounded";
 import SubjectRoundedIcon from "@mui/icons-material/SubjectRounded";
 import type { Note } from "../types";
-import { NOTE_COLOR_ACCENTS, formatDeleteOn, formatNoteDate, formatReminder, getNotePreviewText, isReminderDue } from "../utils/noteUtils";
+import { NOTE_COLOR_ACCENTS, tagColor, formatDeleteOn, formatNoteDate, formatReminder, getNotePreviewText, isReminderDue } from "../utils/noteUtils";
 import { ColorPicker } from "./ColorPicker";
 import { Highlight } from "./Highlight";
 import { getHighlightTerms, snippetAround } from "../utils/highlight";
@@ -342,7 +342,9 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
       {/* Tags */}
       {note.tags.length > 0 && (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-          {note.tags.slice(0, MAX_TAGS).map((tag) => (
+          {note.tags.slice(0, MAX_TAGS).map((tag) => {
+            const color = tagColor(tag);
+            return (
             <Chip
               key={tag}
               label={<Highlight text={`#${tag}`} terms={tagTerms} />}
@@ -355,12 +357,13 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
                 height: 22,
                 fontSize: "0.72rem",
                 fontWeight: 600,
-                color: "primary.main",
-                bgcolor: (theme) => alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.18 : 0.1),
-                "&:hover": { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.2) },
+                color,
+                bgcolor: (theme) => alpha(color, theme.palette.mode === "dark" ? 0.2 : 0.12),
+                "&:hover": { bgcolor: alpha(color, 0.3) },
               }}
             />
-          ))}
+            );
+          })}
           {note.tags.length > MAX_TAGS && (
             <Typography variant="caption" color="text.disabled" sx={{ alignSelf: "center" }}>
               +{note.tags.length - MAX_TAGS}
