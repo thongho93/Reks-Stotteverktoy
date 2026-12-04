@@ -20,17 +20,10 @@ import {
   ToggleButtonGroup,
   Switch,
   FormControlLabel,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  List,
-  ListItem,
-  ListItemText,
 } from "@mui/material";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../../firebase/firebase";
 import { PAGE_GUTTER_X, PAGE_GUTTER_Y, PAGE_MAX_WIDTH } from "../../../app/pageLayout";
 
@@ -41,7 +34,6 @@ type TotalsRow = {
   label: string;
   pageViews: number;
   copies: number;
-  searches: number;
 };
 
 type UserAggRow = {
@@ -50,11 +42,8 @@ type UserAggRow = {
   email?: string;
   displayName?: string;
   pageViews: number;
-  standardtekstOpens: number;
   copies: number;
-  searches: number;
   lastPage?: string;
-  lastStandardtekstId?: string;
   updatedAt?: { toMillis: () => number };
 };
 
@@ -68,8 +57,6 @@ type PathUsageRow = {
 type PeriodTotals = {
   pageViews: number;
   copies: number;
-  searches: number;
-  standardtekstOpens: number;
   activeUsers: number;
   sessions: number;
 };
@@ -77,8 +64,6 @@ type PeriodTotals = {
 const EMPTY_PERIOD_TOTALS: PeriodTotals = {
   pageViews: 0,
   copies: 0,
-  searches: 0,
-  standardtekstOpens: 0,
   activeUsers: 0,
   sessions: 0,
 };
@@ -231,7 +216,6 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
       weekEnd: Date;
       pageViews: number;
       copies: number;
-      searches: number;
     }
   >();
 
@@ -249,12 +233,10 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
         weekEnd: endOfIsoWeekSunday(d),
         pageViews: r.pageViews,
         copies: r.copies,
-        searches: r.searches,
       });
     } else {
       prev.pageViews += r.pageViews;
       prev.copies += r.copies;
-      prev.searches += r.searches;
     }
   }
 
@@ -267,7 +249,6 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
         label,
         pageViews: v.pageViews,
         copies: v.copies,
-        searches: v.searches,
       } satisfies TotalsRow;
     });
 }
@@ -287,7 +268,6 @@ function groupByMonths(dayRows: TotalsRow[]) {
       monthStart: Date;
       pageViews: number;
       copies: number;
-      searches: number;
     }
   >();
 
@@ -304,12 +284,10 @@ function groupByMonths(dayRows: TotalsRow[]) {
         monthStart,
         pageViews: r.pageViews,
         copies: r.copies,
-        searches: r.searches,
       });
     } else {
       prev.pageViews += r.pageViews;
       prev.copies += r.copies;
-      prev.searches += r.searches;
     }
   }
 
@@ -320,7 +298,6 @@ function groupByMonths(dayRows: TotalsRow[]) {
       label: getMonthLabel(v.monthStart),
       pageViews: v.pageViews,
       copies: v.copies,
-      searches: v.searches,
     }));
 }
 
@@ -378,10 +355,6 @@ export default function StatistikkPage() {
 
   const [rows, setRows] = React.useState<TotalsRow[]>([]);
   const [pathRows, setPathRows] = React.useState<PathUsageRow[]>([]);
-  const [topStandardtekster, setTopStandardtekster] = React.useState<
-    { title: string; opens: number }[]
-  >([]);
-  const [topDialogOpen, setTopDialogOpen] = React.useState(false);
   const [aggregatedUsers, setAggregatedUsers] = React.useState<UserAggRow[]>([]);
   const [periodTotals, setPeriodTotals] = React.useState<PeriodTotals>(EMPTY_PERIOD_TOTALS);
 
@@ -389,11 +362,6 @@ export default function StatistikkPage() {
   const [loadingUsers, setLoadingUsers] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const [userTopDialogOpen, setUserTopDialogOpen] = React.useState(false);
-  const [userTopDialogTitle, setUserTopDialogTitle] = React.useState<string>("");
-  const [userTopLoading, setUserTopLoading] = React.useState(false);
-  const [userTopError, setUserTopError] = React.useState<string | null>(null);
-  const [userTopItems, setUserTopItems] = React.useState<{ title: string; opens: number }[]>([]);
 
   const numberFormatter = React.useMemo(() => new Intl.NumberFormat("nb-NO"), []);
 
@@ -439,75 +407,6 @@ export default function StatistikkPage() {
     };
   }, [from, to]);
 
-  const getUserTopDateKeys = React.useCallback(() => {
-    const range = getSelectedRange();
-    if (!range) return [] as string[];
-    return range.dateKeys;
-  }, [getSelectedRange]);
-
-  const openUserTopDialog = React.useCallback(
-    async (uid: string, label: string) => {
-      setUserTopDialogTitle(label);
-      setUserTopItems([]);
-      setUserTopError(null);
-      setUserTopDialogOpen(true);
-
-      const dateKeys = getUserTopDateKeys();
-      if (dateKeys.length === 0) {
-        setUserTopError("Ingen gyldig periode valgt.");
-        return;
-      }
-
-      setUserTopLoading(true);
-      try {
-        const opensById = new Map<string, number>();
-
-        await Promise.all(
-          dateKeys.map(async (dateKey) => {
-            const ref = collection(db, "usage_daily", dateKey, "users", uid, "standardtekster");
-            const snap = await getDocs(ref);
-            snap.forEach((d) => {
-              const data = d.data() as Record<string, unknown>;
-              const opens = asCount(data.opens);
-              if (!opens) return;
-              opensById.set(d.id, (opensById.get(d.id) ?? 0) + opens);
-            });
-          })
-        );
-
-        const topEntries = [...opensById.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 5);
-
-        const items = await Promise.all(
-          topEntries.map(async ([id, opens]) => {
-            try {
-              const ref = doc(db, "Standardtekster", id);
-              const s = await getDoc(ref);
-              const data = s.exists() ? (s.data() as Record<string, unknown>) : null;
-              const title = typeof data?.title === "string" ? data.title.trim() : "";
-              return { title: title || id, opens };
-            } catch {
-              return { title: id, opens };
-            }
-          })
-        );
-
-        setUserTopItems(items);
-      } catch (e: unknown) {
-        const message =
-          typeof e === "object" && e && "message" in e && typeof e.message === "string"
-            ? e.message
-            : "Kunne ikke hente topp 5.";
-        setUserTopError(message);
-        setUserTopItems([]);
-      } finally {
-        setUserTopLoading(false);
-      }
-    },
-    [getUserTopDateKeys]
-  );
-
   const fetchStats = React.useCallback(async () => {
     setLoadingTotals(true);
     setLoadingUsers(true);
@@ -518,14 +417,7 @@ export default function StatistikkPage() {
         setRows([]);
         setPathRows([]);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setLoadingTotals(false);
         setLoadingUsers(false);
         return;
@@ -538,14 +430,7 @@ export default function StatistikkPage() {
         setRows([]);
         setPathRows([]);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setError("Ugyldig datoformat. Bruk dato-velgeren (yyyy-mm-dd).");
         setLoadingTotals(false);
         setLoadingUsers(false);
@@ -556,14 +441,7 @@ export default function StatistikkPage() {
         setRows([]);
         setPathRows([]);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setError("Fra-dato kan ikke være etter til-dato.");
         setLoadingTotals(false);
         setLoadingUsers(false);
@@ -575,7 +453,6 @@ export default function StatistikkPage() {
         setRows([]);
         setPathRows([]);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setError("Ingen gyldig periode valgt.");
         setLoadingTotals(false);
@@ -588,41 +465,6 @@ export default function StatistikkPage() {
       const ownerSnap = await getDocs(collection(db, "owners"));
       const ownerUids = new Set<string>(ownerSnap.docs.map((d) => d.id));
 
-      const standardtekstOpensById = new Map<string, number>();
-
-      await Promise.all(
-        dateKeys.map(async (dateKey) => {
-          const stRef = collection(db, "usage_daily", dateKey, "standardtekster");
-          const snap = await getDocs(stRef);
-          snap.forEach((d) => {
-            const data = d.data() as Record<string, unknown>;
-            const opens = asCount(data.opens);
-            if (!opens) return;
-            standardtekstOpensById.set(d.id, (standardtekstOpensById.get(d.id) ?? 0) + opens);
-          });
-        })
-      );
-
-      const topEntries = [...standardtekstOpensById.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10);
-
-      const topItems = await Promise.all(
-        topEntries.map(async ([id, opens]) => {
-          try {
-            const ref = doc(db, "Standardtekster", id);
-            const s = await getDoc(ref);
-            const data = s.exists() ? (s.data() as Record<string, unknown>) : null;
-            const title = typeof data?.title === "string" ? data.title.trim() : "";
-            return { title: title || id, opens };
-          } catch {
-            return { title: id, opens };
-          }
-        })
-      );
-
-      setTopStandardtekster(topItems);
-
       const userDateKeys = dateKeys;
       const dayTotals = new Map<string, TotalsRow>();
       const userAgg = new Map<string, UserAggRow>();
@@ -631,8 +473,6 @@ export default function StatistikkPage() {
       const periodAccumulator: PeriodTotals = {
         pageViews: 0,
         copies: 0,
-        searches: 0,
-        standardtekstOpens: 0,
         activeUsers: 0,
         sessions: 0,
       };
@@ -651,7 +491,6 @@ export default function StatistikkPage() {
             label: formatDashDateKey(dateKey),
             pageViews: 0,
             copies: 0,
-            searches: 0,
           };
 
           snap.forEach((d) => {
@@ -661,18 +500,13 @@ export default function StatistikkPage() {
             const data = d.data() as Record<string, unknown>;
             const pageViews = asCount(data.pageViews);
             const copies = asCount(data.copies);
-            const searches = asCount(data.searches);
-            const standardtekstOpens = asCount(data.standardtekstOpens);
             const sessions = asCount(data.sessions);
 
             dayRow.pageViews += pageViews;
             dayRow.copies += copies;
-            dayRow.searches += searches;
 
             periodAccumulator.pageViews += pageViews;
             periodAccumulator.copies += copies;
-            periodAccumulator.searches += searches;
-            periodAccumulator.standardtekstOpens += standardtekstOpens;
             periodAccumulator.sessions += sessions;
             activeUsers.add(uid);
 
@@ -707,15 +541,11 @@ export default function StatistikkPage() {
             const prev = userAgg.get(uid) ?? {
               uid,
               pageViews: 0,
-              standardtekstOpens: 0,
               copies: 0,
-              searches: 0,
             };
 
             prev.pageViews += asCount(data.pageViews);
-            prev.standardtekstOpens += asCount(data.standardtekstOpens);
             prev.copies += asCount(data.copies);
-            prev.searches += asCount(data.searches);
 
             const updatedAt = data.updatedAt;
             const firstName = typeof data.firstName === "string" ? data.firstName.trim() : "";
@@ -740,16 +570,10 @@ export default function StatistikkPage() {
             ) {
               prev.updatedAt = currentTs;
               if (typeof data.lastPage === "string") prev.lastPage = data.lastPage;
-              if (typeof data.lastStandardtekstId === "string") {
-                prev.lastStandardtekstId = data.lastStandardtekstId;
-              }
               if (firstName) prev.firstName = firstName;
               if (email) prev.email = email;
             } else {
               if (!prev.lastPage && typeof data.lastPage === "string") prev.lastPage = data.lastPage;
-              if (!prev.lastStandardtekstId && typeof data.lastStandardtekstId === "string") {
-                prev.lastStandardtekstId = data.lastStandardtekstId;
-              }
               if (!prev.firstName && firstName) prev.firstName = firstName;
               if (!prev.email && email) prev.email = email;
             }
@@ -763,7 +587,7 @@ export default function StatistikkPage() {
       const existingDayRows = dateKeys
         .map((key) => dayTotals.get(key))
         .filter((r): r is TotalsRow => Boolean(r))
-        .filter((r) => r.pageViews !== 0 || r.copies !== 0 || r.searches !== 0);
+        .filter((r) => r.pageViews !== 0 || r.copies !== 0);
 
       const viewRows =
         viewMode === "week"
@@ -774,15 +598,8 @@ export default function StatistikkPage() {
       setRows(viewRows);
 
       const users = [...userAgg.values()]
-        .filter((u) => u.pageViews || u.standardtekstOpens || u.copies || u.searches)
-        .sort(
-          (a, b) =>
-            b.pageViews +
-            b.standardtekstOpens +
-            b.copies +
-            b.searches -
-            (a.pageViews + a.standardtekstOpens + a.copies + a.searches)
-        );
+        .filter((u) => u.pageViews || u.copies)
+        .sort((a, b) => b.pageViews + b.copies - (a.pageViews + a.copies));
 
       setAggregatedUsers(users);
 
@@ -816,14 +633,7 @@ export default function StatistikkPage() {
       setRows([]);
       setPathRows([]);
       setAggregatedUsers([]);
-      setTopStandardtekster([]);
       setPeriodTotals(EMPTY_PERIOD_TOTALS);
-      setTopDialogOpen(false);
-      setUserTopDialogOpen(false);
-      setUserTopItems([]);
-      setUserTopError(null);
-      setUserTopLoading(false);
-      setUserTopDialogTitle("");
       setLoadingTotals(false);
       setLoadingUsers(false);
     } finally {
@@ -841,10 +651,9 @@ export default function StatistikkPage() {
       (acc, r) => {
         acc.pageViews += r.pageViews;
         acc.copies += r.copies;
-        acc.searches += r.searches;
         return acc;
       },
-      { pageViews: 0, copies: 0, searches: 0 }
+      { pageViews: 0, copies: 0 }
     );
   }, [rows]);
 
@@ -971,14 +780,6 @@ export default function StatistikkPage() {
                   >
                     Oppdater
                   </Button>
-                  <Button
-                    variant="outlined"
-                    onClick={() => setTopDialogOpen(true)}
-                    disabled={isLoading || topStandardtekster.length === 0}
-                    sx={{ minWidth: 200 }}
-                  >
-                    Topp standardtekster
-                  </Button>
                 </Stack>
               </Stack>
 
@@ -1102,7 +903,6 @@ export default function StatistikkPage() {
                         </TableCell>
                         <TableCell align="center">Sidevisninger</TableCell>
                         <TableCell align="center">Tekst kopiert</TableCell>
-                        <TableCell align="center">Tekst søkt</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -1111,7 +911,6 @@ export default function StatistikkPage() {
                           <TableCell>{r.label}</TableCell>
                           <TableCell align="center">{numberFormatter.format(r.pageViews)}</TableCell>
                           <TableCell align="center">{numberFormatter.format(r.copies)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.searches)}</TableCell>
                         </TableRow>
                       ))}
 
@@ -1134,7 +933,6 @@ export default function StatistikkPage() {
                           <TableCell>Sum</TableCell>
                           <TableCell align="center">{numberFormatter.format(tableTotals.pageViews)}</TableCell>
                           <TableCell align="center">{numberFormatter.format(tableTotals.copies)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(tableTotals.searches)}</TableCell>
                         </TableRow>
                       )}
                     </TableBody>
@@ -1227,10 +1025,7 @@ export default function StatistikkPage() {
                     <TableRow>
                       <TableCell>Bruker</TableCell>
                       <TableCell align="center">Sidevisninger</TableCell>
-                      <TableCell align="center">Standardtekst åpnet</TableCell>
                       <TableCell align="center">Tekst kopiert</TableCell>
-                      <TableCell align="center">Tekst søkt</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: "nowrap", width: 72 }}></TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -1238,25 +1033,13 @@ export default function StatistikkPage() {
                       <TableRow key={u.uid} hover>
                         <TableCell>{u.displayName}</TableCell>
                         <TableCell align="center">{numberFormatter.format(u.pageViews)}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.standardtekstOpens)}</TableCell>
                         <TableCell align="center">{numberFormatter.format(u.copies)}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.searches)}</TableCell>
-                        <TableCell align="right" sx={{ whiteSpace: "nowrap", width: 72 }}>
-                          <Button
-                            size="small"
-                            variant="text"
-                            onClick={() => openUserTopDialog(u.uid, u.displayName || "Bruker")}
-                            sx={{ whiteSpace: "nowrap", minWidth: 0 }}
-                          >
-                            Topp 5
-                          </Button>
-                        </TableCell>
                       </TableRow>
                     ))}
 
                     {!loadingUsers && !error && visibleUsers.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6}>
+                        <TableCell colSpan={3}>
                           <Typography color="text.secondary">
                             Ingen brukerdata i valgt periode.
                           </Typography>
@@ -1268,55 +1051,6 @@ export default function StatistikkPage() {
               </TableContainer>
             </Box>
           </Box>
-
-          <Dialog open={topDialogOpen} onClose={() => setTopDialogOpen(false)} fullWidth maxWidth="sm">
-            <DialogTitle>Topp 10 standardtekster</DialogTitle>
-            <DialogContent dividers>
-              {topStandardtekster.length === 0 ? (
-                <Typography color="text.secondary">Ingen data i valgt periode.</Typography>
-              ) : (
-                <List dense>
-                  {topStandardtekster.map((it, idx) => (
-                    <ListItem key={`${idx}-${it.title}`} disableGutters>
-                      <ListItemText primary={`${idx + 1}. ${it.title} (${numberFormatter.format(it.opens)})`} />
-                    </ListItem>
-                  ))}
-                </List>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setTopDialogOpen(false)}>Lukk</Button>
-            </DialogActions>
-          </Dialog>
-
-          <Dialog
-            open={userTopDialogOpen}
-            onClose={() => setUserTopDialogOpen(false)}
-            fullWidth
-            maxWidth="sm"
-          >
-            <DialogTitle>Topp 5 standardtekster – {userTopDialogTitle}</DialogTitle>
-            <DialogContent dividers>
-              {userTopLoading ? (
-                <Typography color="text.secondary">Laster…</Typography>
-              ) : userTopError ? (
-                <Typography color="error">{userTopError}</Typography>
-              ) : userTopItems.length === 0 ? (
-                <Typography color="text.secondary">Ingen data i valgt periode.</Typography>
-              ) : (
-                <List dense>
-                  {userTopItems.map((it, idx) => (
-                    <ListItem key={`${idx}-${it.title}`} disableGutters>
-                      <ListItemText primary={`${idx + 1}. ${it.title} (${numberFormatter.format(it.opens)})`} />
-                    </ListItem>
-                  ))}
-                </List>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setUserTopDialogOpen(false)}>Lukk</Button>
-            </DialogActions>
-          </Dialog>
 
           <Typography color="text.secondary" sx={{ mt: 2 }}>
             Kun administratorer kan lese disse dataene.
