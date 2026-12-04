@@ -1,9 +1,8 @@
 import * as React from "react";
-import { Box, Button, IconButton, Popover, Stack, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { Button, Popover, Stack, Typography } from "@mui/material";
 import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
-import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
-import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import CalendarMonth from "../../../shared/components/CalendarMonth";
+import { addDays, pad, parseKey, startOfDay, toKey, weekdayIndex } from "../../../shared/lib/calendarDates";
 
 type Props = {
   /** yyyy-mm-dd */
@@ -14,34 +13,6 @@ type Props = {
   disabled?: boolean;
 };
 
-const MONTHS = [
-  "januar",
-  "februar",
-  "mars",
-  "april",
-  "mai",
-  "juni",
-  "juli",
-  "august",
-  "september",
-  "oktober",
-  "november",
-  "desember",
-];
-const WEEKDAYS = ["ma", "ti", "on", "to", "fr", "lø", "sø"];
-
-const pad = (n: number) => String(n).padStart(2, "0");
-const toKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-
-function parseKey(key: string): Date | null {
-  const m = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
 function formatNor(key: string) {
   const d = parseKey(key);
   return d ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}` : key;
@@ -51,13 +22,6 @@ function formatLabel(from: string, to: string) {
   if (!from || !to) return "Velg periode";
   return from === to ? formatNor(from) : `${formatNor(from)}–${formatNor(to)}`;
 }
-
-function longDate(d: Date) {
-  return `${d.getDate()}. ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-}
-
-/** Mandag = 0. */
-const weekdayIndex = (d: Date) => (d.getDay() + 6) % 7;
 
 function presets(today: Date): { label: string; range: [string, string] }[] {
   const monday = addDays(today, -weekdayIndex(today));
@@ -124,17 +88,6 @@ export default function PeriodPicker({ from, to, onChange, disabled }: Props) {
       })()
     : [from, to];
 
-  const year = viewMonth.getFullYear();
-  const month = viewMonth.getMonth();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const offset = weekdayIndex(new Date(year, month, 1));
-  const canGoForward = new Date(year, month + 1, 1) <= today;
-
-  const cells: (number | null)[] = [
-    ...Array.from({ length: offset }, () => null),
-    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
-  ];
-
   return (
     <>
       <Button
@@ -186,100 +139,16 @@ export default function PeriodPicker({ from, to, onChange, disabled }: Props) {
             })}
           </Stack>
 
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <IconButton
-              size="small"
-              aria-label="Forrige måned"
-              onClick={() => setViewMonth(new Date(year, month - 1, 1))}
-            >
-              <ChevronLeftRoundedIcon fontSize="small" />
-            </IconButton>
-            <Typography sx={{ fontWeight: 600, textTransform: "capitalize" }} aria-live="polite">
-              {MONTHS[month]} {year}
-            </Typography>
-            <IconButton
-              size="small"
-              aria-label="Neste måned"
-              disabled={!canGoForward}
-              onClick={() => setViewMonth(new Date(year, month + 1, 1))}
-            >
-              <ChevronRightRoundedIcon fontSize="small" />
-            </IconButton>
-          </Stack>
-
-          <Box
-            sx={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", rowGap: 0.25 }}
-            onMouseLeave={() => pendingStart && setHoverKey(pendingStart)}
-          >
-            {WEEKDAYS.map((w) => (
-              <Typography
-                key={w}
-                variant="caption"
-                color="text.secondary"
-                sx={{ textAlign: "center", py: 0.5, fontWeight: 600 }}
-              >
-                {w}
-              </Typography>
-            ))}
-            {cells.map((day, i) => {
-              if (day === null) return <Box key={`e${i}`} />;
-              const date = new Date(year, month, day);
-              const key = toKey(date);
-              const future = key > todayKey;
-              const isStart = key === rangeA;
-              const isEnd = key === rangeB;
-              const inRange = key >= rangeA && key <= rangeB;
-              const col = (offset + day - 1) % 7;
-              const edgeStart = isStart || col === 0 || day === 1;
-              const edgeEnd = isEnd || col === 6 || day === daysInMonth;
-              return (
-                <Box
-                  key={key}
-                  sx={(theme) => ({
-                    bgcolor: inRange ? alpha(theme.palette.primary.main, 0.2) : "transparent",
-                    borderTopLeftRadius: inRange && edgeStart ? 999 : 0,
-                    borderBottomLeftRadius: inRange && edgeStart ? 999 : 0,
-                    borderTopRightRadius: inRange && edgeEnd ? 999 : 0,
-                    borderBottomRightRadius: inRange && edgeEnd ? 999 : 0,
-                    display: "flex",
-                    justifyContent: "center",
-                  })}
-                >
-                  <Box
-                    component="button"
-                    type="button"
-                    disabled={future}
-                    aria-label={longDate(date)}
-                    aria-pressed={isStart || isEnd}
-                    onClick={() => pick(key)}
-                    onMouseEnter={() => pendingStart && setHoverKey(key)}
-                    onFocus={() => pendingStart && setHoverKey(key)}
-                    sx={(theme) => ({
-                      width: 36,
-                      height: 36,
-                      border: key === todayKey && !(isStart || isEnd) ? "1px solid" : 0,
-                      borderColor: "primary.main",
-                      borderRadius: "50%",
-                      font: "inherit",
-                      fontSize: 13.5,
-                      fontVariantNumeric: "tabular-nums",
-                      cursor: future ? "default" : "pointer",
-                      background: isStart || isEnd ? theme.palette.primary.main : "none",
-                      color: isStart || isEnd ? theme.palette.primary.contrastText : future ? "text.disabled" : "text.primary",
-                      fontWeight: isStart || isEnd ? 700 : 400,
-                      "&:hover:not(:disabled)": {
-                        background:
-                          isStart || isEnd ? theme.palette.primary.main : alpha(theme.palette.text.primary, 0.12),
-                      },
-                      "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },
-                    })}
-                  >
-                    {day}
-                  </Box>
-                </Box>
-              );
-            })}
-          </Box>
+          <CalendarMonth
+            month={viewMonth}
+            onMonthChange={setViewMonth}
+            rangeStart={rangeA}
+            rangeEnd={rangeB}
+            maxKey={todayKey}
+            onPick={pick}
+            onHoverKey={(key) => pendingStart && setHoverKey(key)}
+            onLeave={() => pendingStart && setHoverKey(pendingStart)}
+          />
 
           <Typography variant="caption" color="text.secondary">
             {pendingStart ? "Velg siste dag i perioden." : "Velg første og siste dag, eller et hurtigvalg."}

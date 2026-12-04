@@ -1,6 +1,8 @@
 import * as React from "react";
-import { Box, Button, Chip, Popover, TextField, Typography } from "@mui/material";
+import { Box, Button, Chip, Popover, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import CalendarMonth from "../../../shared/components/CalendarMonth";
+import { parseKey } from "../../../shared/lib/calendarDates";
 import AutoDeleteRoundedIcon from "@mui/icons-material/AutoDeleteRounded";
 import { formatDeleteOn, getDeletePresets, toLocalDateString } from "../utils/noteUtils";
 
@@ -13,6 +15,7 @@ type AutoDeleteFieldProps = {
 export function AutoDeleteField({ value, onChange }: AutoDeleteFieldProps) {
   const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
   const [input, setInput] = React.useState("");
+  const [viewMonth, setViewMonth] = React.useState(() => new Date());
   const [error, setError] = React.useState<string | null>(null);
   const [today, setToday] = React.useState(() => toLocalDateString(Date.now()));
 
@@ -20,7 +23,10 @@ export function AutoDeleteField({ value, onChange }: AutoDeleteFieldProps) {
     const now = Date.now();
     setToday(toLocalDateString(now));
     // Foreslår ikke «i dag» som standard, siden det ville slettet notatet ved midnatt.
-    setInput(value ?? getDeletePresets(now)[0].value);
+    const initial = value ?? getDeletePresets(now)[0].value;
+    setInput(initial);
+    const initialDate = parseKey(initial) ?? new Date(now);
+    setViewMonth(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
     setError(null);
     setAnchor(el);
   };
@@ -88,26 +94,22 @@ export function AutoDeleteField({ value, onChange }: AutoDeleteFieldProps) {
             <Chip key={preset.label} label={preset.label} size="small" variant="outlined" onClick={() => commit(preset.value)} />
           ))}
         </Box>
-        <TextField
-          fullWidth
-          size="small"
-          type="date"
-          label="Dato"
-          value={input}
-          error={Boolean(error)}
-          helperText={error ?? undefined}
-          onChange={(e) => {
-            setInput(e.target.value);
+        <CalendarMonth
+          month={viewMonth}
+          onMonthChange={setViewMonth}
+          rangeStart={parseKey(input) ? input : ""}
+          rangeEnd={parseKey(input) ? input : ""}
+          minKey={today}
+          onPick={(key) => {
+            setInput(key);
             setError(null);
           }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              save();
-            }
-          }}
-          slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: today } }}
         />
+        {error && (
+          <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.5 }}>
+            {error}
+          </Typography>
+        )}
         <Typography variant="caption" color="warning.dark" sx={{ display: "block", mt: 1 }}>
           Notatet slettes permanent ved midnatt etter denne datoen, første gang appen er åpen.
         </Typography>
