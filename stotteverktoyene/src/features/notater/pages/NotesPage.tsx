@@ -534,7 +534,9 @@ function NotesContent() {
       {/* Topplinje */}
       <Box
         sx={{
-          display: "flex",
+          display: { xs: "flex", md: "grid" },
+          // Søkefeltet har samme bredde som «Skriv et nytt notat…» under, og begge står midt på siden.
+          gridTemplateColumns: { md: "minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr)" },
           flexWrap: "wrap",
           alignItems: "center",
           columnGap: 2,
@@ -561,8 +563,7 @@ function NotesContent() {
             gap: 1,
             flex: "1 1 220px",
             minWidth: 0,
-            maxWidth: 420,
-            mx: { md: "auto" },
+            width: { md: "100%" },
             px: 1.5,
             py: 0.5,
             borderRadius: 999,
@@ -622,6 +623,7 @@ function NotesContent() {
               alignItems: "center",
               flexShrink: 0,
               ml: "auto",
+              justifySelf: "end",
               gap: 0.5,
               color: "text.secondary",
               userSelect: "none",
