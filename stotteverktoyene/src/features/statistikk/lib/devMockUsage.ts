@@ -1,0 +1,88 @@
+// Kun dev: oppdiktet bruksstatistikk som erstatter lesingen av usage_daily når fake admin
+// (VITE_DEV_ADMIN) er på og det ikke finnes noen Firebase-bruker. Dataene har samme form som
+// dokumentene i usage_daily/{dato}/users/{uid}, og tallene er stabile for en gitt dato.
+import { DEV_MOCK_USERS } from "../../../app/auth/devMockData";
+
+export type MockUsageDoc = { id: string; data: Record<string, unknown> };
+
+// Nøklene følger pathFromCounterKey: "__" blir "/" og "_" blir "-".
+const MOCK_PATHS: { key: string; label: string; weight: number }[] = [
+  { key: "standardtekster", label: "/standardtekster", weight: 5 },
+  { key: "interaksjoner", label: "/interaksjoner", weight: 4 },
+  { key: "produkt-og-rad", label: "/produkt-og-rad", weight: 4 },
+  { key: "omeq", label: "/omeq", weight: 2 },
+  { key: "lagerbeholdning", label: "/lagerbeholdning", weight: 2 },
+  { key: "anbrudd", label: "/anbrudd", weight: 1 },
+  { key: "tilbakemelding", label: "/tilbakemelding", weight: 1 },
+];
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed: number) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickWeightedPath(rand: () => number) {
+  const total = MOCK_PATHS.reduce((sum, p) => sum + p.weight, 0);
+  let r = rand() * total;
+  for (const p of MOCK_PATHS) {
+    r -= p.weight;
+    if (r <= 0) return p;
+  }
+  return MOCK_PATHS[0];
+}
+
+const MOCK_USERS = DEV_MOCK_USERS.filter((u) => u.role !== "Eier" && u.approved);
+
+export function buildMockUsageDay(dateKey: string): MockUsageDoc[] {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const weekday = new Date(y, (m ?? 1) - 1, d ?? 1).getDay();
+  const isWeekend = weekday === 0 || weekday === 6;
+  const docs: MockUsageDoc[] = [];
+
+  for (const user of MOCK_USERS) {
+    const rand = mulberry32(hashString(`${dateKey}:${user.uid}`));
+    // Færre aktive brukere i helgene.
+    if (rand() > (isWeekend ? 0.15 : 0.75)) continue;
+
+    const sessions = 1 + Math.floor(rand() * 3);
+    const visits = sessions * (2 + Math.floor(rand() * 5));
+    const pageViewsByPath: Record<string, number> = {};
+    const pathLabels: Record<string, string> = {};
+
+    for (let i = 0; i < visits; i++) {
+      const p = pickWeightedPath(rand);
+      pageViewsByPath[p.key] = (pageViewsByPath[p.key] ?? 0) + 1;
+      pathLabels[p.key] = p.label;
+    }
+
+    docs.push({
+      id: user.uid,
+      data: {
+        firstName: user.firstName,
+        email: user.email,
+        sessions,
+        pageViews: visits,
+        copies: Math.floor(rand() * (visits / 2 + 1)),
+        pageViewsByPath,
+        pathLabels,
+        lastPage: Object.keys(pageViewsByPath)[0],
+      },
+    });
+  }
+
+  return docs;
+}

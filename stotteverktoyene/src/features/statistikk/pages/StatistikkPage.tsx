@@ -24,7 +24,9 @@ import {
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import { collection, getDocs } from "firebase/firestore";
-import { db } from "../../../firebase/firebase";
+import { auth, db } from "../../../firebase/firebase";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
+import { buildMockUsageDay } from "../lib/devMockUsage";
 import { PAGE_GUTTER_X, PAGE_GUTTER_Y, PAGE_MAX_WIDTH } from "../../../app/pageLayout";
 
 type ViewMode = "day" | "week" | "month";
@@ -462,8 +464,29 @@ export default function StatistikkPage() {
 
       const { dateKeys } = range;
 
-      const ownerSnap = await getDocs(collection(db, "owners"));
-      const ownerUids = new Set<string>(ownerSnap.docs.map((d) => d.id));
+      // Kun dev: med fake admin finnes det ingen Firebase-bruker, så vi bruker mock-data.
+      const useMock = DEV_ADMIN && !auth.currentUser;
+
+      const ownerUids = new Set<string>();
+      if (!useMock) {
+        const ownerSnap = await getDocs(collection(db, "owners"));
+        ownerSnap.forEach((d) => ownerUids.add(d.id));
+      }
+
+      // Hver dag leses én gang og deles mellom totalene og brukertabellen.
+      const dayUsersCache = new Map<string, Promise<{ id: string; data: Record<string, unknown> }[]>>();
+      const loadDayUsers = (dateKey: string) => {
+        let cached = dayUsersCache.get(dateKey);
+        if (!cached) {
+          cached = useMock
+            ? Promise.resolve(buildMockUsageDay(dateKey))
+            : getDocs(collection(db, "usage_daily", dateKey, "users")).then((snap) =>
+                snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+              );
+          dayUsersCache.set(dateKey, cached);
+        }
+        return cached;
+      };
 
       const userDateKeys = dateKeys;
       const dayTotals = new Map<string, TotalsRow>();
@@ -483,8 +506,7 @@ export default function StatistikkPage() {
 
       await Promise.all(
         dateKeys.map(async (dateKey) => {
-          const usersRef = collection(db, "usage_daily", dateKey, "users");
-          const snap = await getDocs(usersRef);
+          const dayUsers = await loadDayUsers(dateKey);
 
           const dayRow: TotalsRow = {
             key: dateKey,
@@ -493,11 +515,11 @@ export default function StatistikkPage() {
             copies: 0,
           };
 
-          snap.forEach((d) => {
+          dayUsers.forEach((d) => {
             const uid = d.id;
             if (ownerUids.has(uid)) return;
 
-            const data = d.data() as Record<string, unknown>;
+            const data = d.data;
             const pageViews = asCount(data.pageViews);
             const copies = asCount(data.copies);
             const sessions = asCount(data.sessions);
@@ -529,14 +551,13 @@ export default function StatistikkPage() {
 
       await Promise.all(
         userDateKeys.map(async (dateKey) => {
-          const usersRef = collection(db, "usage_daily", dateKey, "users");
-          const snap = await getDocs(usersRef);
+          const dayUsers = await loadDayUsers(dateKey);
 
-          snap.forEach((d) => {
+          dayUsers.forEach((d) => {
             const uid = d.id;
             if (ownerUids.has(uid)) return;
 
-            const data = d.data() as Record<string, unknown>;
+            const data = d.data;
 
             const prev = userAgg.get(uid) ?? {
               uid,
