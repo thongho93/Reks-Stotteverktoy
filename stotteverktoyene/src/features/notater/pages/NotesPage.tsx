@@ -606,14 +606,13 @@ function NotesContent() {
           placement="bottom-end"
         >
           <Box
-            component="label"
             sx={{
               display: "flex",
               alignItems: "center",
-              justifyContent: { xs: "flex-start", md: "flex-end" },
+              justifySelf: { xs: "start", md: "end" },
+              width: "fit-content",
               gap: 0.5,
               gridColumn: { md: 3 },
-              cursor: "pointer",
               color: "text.secondary",
               userSelect: "none",
             }}
