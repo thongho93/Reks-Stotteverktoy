@@ -15,6 +15,7 @@ import SellRoundedIcon from "@mui/icons-material/SellRounded";
 import TableChartRoundedIcon from "@mui/icons-material/TableChartRounded";
 import { AccentSelection } from "../../styles/AccentSelection";
 import { PackageXIcon } from "../../app/navIcons";
+import { logItem } from "../../shared/services/usage";
 
 type TabKey = "produktskjema" | "anbruddOversikt";
 
@@ -173,6 +174,15 @@ export default function AndbruddPage() {
     produktskjema: null,
     anbruddOversikt: null,
   });
+
+  useEffect(() => {
+    void logItem(
+      "anbrudd",
+      "view",
+      `fane_${tab}`,
+      tab === "anbruddOversikt" ? "Anbrudd-oversikt" : "Produktskjema",
+    );
+  }, [tab]);
 
   // Adressen (?tab=…) er sannhetskilden, slik at sidemenyen og fanene alltid er i takt.
   useEffect(() => {

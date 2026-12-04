@@ -31,6 +31,7 @@ import { useNotes } from "../hooks/useNotes";
 import type { Note, NotesRouteState } from "../types";
 import { getNoteClipboardText, getNoteClipboardTextWithTitle, matchesSearch } from "../utils/noteUtils";
 import { pageFrameSx } from "../../../app/pageLayout";
+import { logAction } from "../../../shared/services/usage";
 
 const PURPLE = "#B648E8";
 const GRID_SX = {
@@ -262,6 +263,8 @@ function NotesContent() {
       }
       try {
         await navigator.clipboard.writeText(text);
+        // Bare handlingen logges, aldri tittel eller innhold.
+        void logAction("tilbakemelding", withTitle ? "kopiert_med_tittel" : "kopiert_uten_tittel");
         showToast({ message: withTitle ? "Kopiert med tittel" : "Kopiert til utklippstavla", severity: "success" });
       } catch {
         showToast({ message: "Kunne ikke kopiere til utklippstavla.", severity: "error" });

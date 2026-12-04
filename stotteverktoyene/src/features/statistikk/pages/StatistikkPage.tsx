@@ -92,7 +92,14 @@ const FEATURE_NAMES: Record<string, string> = {
   other: "Annet",
 };
 
-const ACTION_NAMES: Record<string, string> = { view: "Sett på", copy: "Kopiert", search: "Søkt" };
+const ACTION_NAMES: Record<string, string> = {
+  view: "Sett på",
+  copy: "Kopiert",
+  search: "Søkt",
+  analyse: "Lagerliste analysert",
+  kopiert_med_tittel: "Notat kopiert med tittel",
+  kopiert_uten_tittel: "Notat kopiert uten tittel",
+};
 
 type PeriodTotals = {
   pageViews: number;

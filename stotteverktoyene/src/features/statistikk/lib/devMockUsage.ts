@@ -29,6 +29,12 @@ const MOCK_ITEMS: { feature: string; id: string; label: string; weight: number }
   { feature: "interaksjoner", id: "warfarin+ibuprofen", label: "Warfarin + Ibuprofen", weight: 5 },
   { feature: "interaksjoner", id: "simvastatin+klaritromycin", label: "Simvastatin + Klaritromycin", weight: 3 },
   { feature: "interaksjoner", id: "metoprolol+fluoksetin", label: "Metoprolol + Fluoksetin", weight: 2 },
+  { feature: "omeq", id: "produkt_oxycontin", label: "OxyContin", weight: 3 },
+  { feature: "omeq", id: "produkt_morfin", label: "Morfin", weight: 3 },
+  { feature: "omeq", id: "vedtak_auto", label: "Vedtaksoppsummering (auto)", weight: 2 },
+  { feature: "lagerbeholdning", id: "standardtekst_mangel", label: "Standardtekst fra lager: Legemiddelmangel", weight: 3 },
+  { feature: "anbrudd", id: "fane_anbruddOversikt", label: "Anbrudd-oversikt", weight: 2 },
+  { feature: "anbrudd", id: "fane_produktskjema", label: "Produktskjema", weight: 2 },
 ];
 
 function pickWeighted<T extends { weight: number }>(list: T[], rand: () => number): T {
@@ -133,12 +139,13 @@ export function buildMockUsageDay(dateKey: string): MockUsageDoc[] {
     const copyCount = base.copies;
     const copiesByPath: Record<string, number> = {};
     for (let i = 0; i < copyCount; i++) {
-      const it = pickWeighted(MOCK_ITEMS.filter((m) => m.id.startsWith("rad__") || m.feature === "interaksjoner"), rand);
+      const it = pickWeighted(MOCK_ITEMS.filter((m) => m.id.startsWith("rad__") || m.id.startsWith("vedtak_") || m.feature === "interaksjoner"), rand);
       const entry = items[it.id] ?? { feature: it.feature, label: it.label };
       entry.copy = (entry.copy ?? 0) + 1;
       items[it.id] = entry;
       bump(it.feature, "copy");
-      const pathKey = it.feature === "interaksjoner" ? "interaksjoner" : "produkt-og-rad";
+      const pathKey =
+        it.feature === "interaksjoner" ? "interaksjoner" : it.feature === "omeq" ? "omeq" : "produkt-og-rad";
       copiesByPath[pathKey] = (copiesByPath[pathKey] ?? 0) + 1;
       pathLabels[pathKey] = "/" + pathKey;
     }
