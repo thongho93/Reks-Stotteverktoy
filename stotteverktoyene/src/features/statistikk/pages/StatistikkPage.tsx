@@ -341,6 +341,36 @@ function parsePathLabelMap(raw: unknown): Record<string, string> {
   return out;
 }
 
+// Eldre dokumenter har feltene lagret med punktum i navnet ("pageViewsByPath.omeq") fordi
+// logUsage tidligere brukte setDoc med dotted nøkler. Nye dokumenter har nøstede kart.
+// Vi leser begge formene, slik at historikken ikke forsvinner.
+function collectDottedFields(data: Record<string, unknown>, prefix: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key.startsWith(prefix) && key.length > prefix.length) {
+      out[key.slice(prefix.length)] = value;
+    }
+  }
+  return out;
+}
+
+function readPathCounters(data: Record<string, unknown>): Record<string, number> {
+  const nested = parsePathCounterMap(data.pageViewsByPath);
+  const legacy = parsePathCounterMap(collectDottedFields(data, "pageViewsByPath."));
+  const out: Record<string, number> = { ...legacy };
+  for (const [key, count] of Object.entries(nested)) {
+    out[key] = (out[key] ?? 0) + count;
+  }
+  return out;
+}
+
+function readPathLabels(data: Record<string, unknown>): Record<string, string> {
+  return {
+    ...parsePathLabelMap(collectDottedFields(data, "pathLabels.")),
+    ...parsePathLabelMap(data.pathLabels),
+  };
+}
+
 function pathFromCounterKey(pathKey: string): string {
   if (!pathKey || pathKey === "root") return "/";
   const reconstructed = pathKey.replace(/__/g, "/").replace(/_/g, "-");
@@ -532,8 +562,8 @@ export default function StatistikkPage() {
             periodAccumulator.sessions += sessions;
             activeUsers.add(uid);
 
-            const pathMap = parsePathCounterMap(data.pageViewsByPath);
-            const pathLabels = parsePathLabelMap(data.pathLabels);
+            const pathMap = readPathCounters(data);
+            const pathLabels = readPathLabels(data);
             for (const [pathKey, count] of Object.entries(pathMap)) {
               pageViewsByPath.set(pathKey, (pageViewsByPath.get(pathKey) ?? 0) + count);
               const usersForPath = uniqueUsersByPath.get(pathKey) ?? new Set<string>();

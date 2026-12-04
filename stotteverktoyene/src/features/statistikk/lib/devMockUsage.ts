@@ -69,19 +69,27 @@ export function buildMockUsageDay(dateKey: string): MockUsageDoc[] {
       pathLabels[p.key] = p.label;
     }
 
-    docs.push({
-      id: user.uid,
-      data: {
-        firstName: user.firstName,
-        email: user.email,
-        sessions,
-        pageViews: visits,
-        copies: Math.floor(rand() * (visits / 2 + 1)),
-        pageViewsByPath,
-        pathLabels,
-        lastPage: Object.keys(pageViewsByPath)[0],
-      },
-    });
+    const base = {
+      firstName: user.firstName,
+      email: user.email,
+      sessions,
+      pageViews: visits,
+      copies: Math.floor(rand() * (visits / 2 + 1)),
+      lastPage: Object.keys(pageViewsByPath)[0],
+    };
+
+    // Halvparten av brukerne får eldre format ("pageViewsByPath.omeq" som ett felt med
+    // punktum i navnet), slik det ligger i dokumenter skrevet før logUsage ble rettet.
+    // Da testes begge formene mot lesekoden.
+    const legacy = hashString(user.uid) % 2 === 0;
+    const pathFields: Record<string, unknown> = legacy
+      ? {
+          ...Object.fromEntries(Object.entries(pageViewsByPath).map(([k, v]) => [`pageViewsByPath.${k}`, v])),
+          ...Object.fromEntries(Object.entries(pathLabels).map(([k, v]) => [`pathLabels.${k}`, v])),
+        }
+      : { pageViewsByPath, pathLabels };
+
+    docs.push({ id: user.uid, data: { ...base, ...pathFields } });
   }
 
   return docs;

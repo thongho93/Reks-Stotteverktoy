@@ -147,9 +147,12 @@ export async function logUsage(event: UsageEventType, data?: UsageEventMetadata)
 
   const firstName = await getFirstName(user.uid);
 
+  // NB: setDoc() tolker ikke punktum i feltnavn som stier (det gjør bare updateDoc()). Et felt
+  // som "pageViewsByPath.omeq" ville blitt lagret som ett toppnivåfelt med punktum i navnet.
+  // Tellere per side/sti skrives derfor som nøstede kart, som merges riktig med merge: true.
   const meta: Record<string, unknown> = {};
   const userCounters: Record<string, unknown> = {
-    [`eventCounts.${event}`]: increment(1),
+    eventCounts: { [event]: increment(1) },
   };
 
   if (data?.page) {
@@ -171,12 +174,12 @@ export async function logUsage(event: UsageEventType, data?: UsageEventMetadata)
   }
 
   if (event === "page_view" && data?.page) {
-    userCounters[`pageViewsByPage.${data.page}`] = increment(1);
+    userCounters.pageViewsByPage = { [data.page]: increment(1) };
 
     const normalizedPath = normalizeUsagePath(data.pagePath ?? "/");
     const pathKey = usagePathToCounterKey(normalizedPath);
-    userCounters[`pageViewsByPath.${pathKey}`] = increment(1);
-    meta[`pathLabels.${pathKey}`] = normalizedPath;
+    userCounters.pageViewsByPath = { [pathKey]: increment(1) };
+    meta.pathLabels = { [pathKey]: normalizedPath };
   }
 
   if (isNewSession) {
@@ -184,7 +187,7 @@ export async function logUsage(event: UsageEventType, data?: UsageEventMetadata)
   }
 
   if (event === "menu_click" && data?.targetPage) {
-    userCounters[`menuClicksByPage.${data.targetPage}`] = increment(1);
+    userCounters.menuClicksByPage = { [data.targetPage]: increment(1) };
   }
 
   // Per-tekst-tellere. Åpninger og kopieringer holdes i separate felt slik at
