@@ -8,8 +8,6 @@ import {
   IconButton,
   LinearProgress,
   Stack,
-  ToggleButton,
-  ToggleButtonGroup,
 } from "@mui/material";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
@@ -945,15 +943,15 @@ export default function StatistikkPage() {
     fetchStats();
   }, [fetchStats]);
 
-  const [itemTab, setItemTab] = React.useState<"views" | "copies">("views");
-
-  const rankedItems = React.useMemo(() => {
-    const pick = (i: ItemRow) => (itemTab === "views" ? i.views : i.copies);
-    return detail.items
-      .filter((i) => pick(i) > 0)
-      .sort((a, b) => pick(b) - pick(a))
-      .slice(0, 10);
-  }, [detail.items, itemTab]);
+  // Sett på og kopiert i samme liste, sortert på summen av de to.
+  const rankedItems = React.useMemo(
+    () =>
+      detail.items
+        .filter((i) => i.views + i.copies > 0)
+        .sort((a, b) => b.views + b.copies - (a.views + a.copies))
+        .slice(0, 10),
+    [detail.items]
+  );
 
   const topViewedItem = React.useMemo(
     () => [...detail.items].sort((a, b) => b.views - a.views).find((i) => i.views > 0),
@@ -1011,10 +1009,7 @@ export default function StatistikkPage() {
   const periodName = viewMode === "week" ? "uke" : viewMode === "month" ? "måned" : "dag";
   const maxRowValue = Math.max(1, ...rows.map((r) => Math.max(r.pageViews, r.copies)));
   const maxFeatureValue = Math.max(1, ...featureRows.map((f) => Math.max(f.views, f.copies)));
-  const maxItemValue = Math.max(
-    1,
-    ...rankedItems.map((i) => (itemTab === "views" ? i.views : i.copies))
-  );
+  const maxItemValue = Math.max(1, ...rankedItems.map((i) => Math.max(i.views, i.copies)));
   const maxUserViews = Math.max(1, ...visibleUsers.map((u) => u.pageViews));
 
   const lede = !hasData
@@ -1284,25 +1279,18 @@ export default function StatistikkPage() {
                     title="Hva ser de på og kopierer"
                     subtitle="Enkeltelementer: produkter, råd, faner og interaksjoner"
                     action={
-                      <ToggleButtonGroup
-                        size="small"
-                        exclusive
-                        value={itemTab}
-                        aria-label="Velg liste"
-                        onChange={(_, next) => {
-                          if (next) setItemTab(next);
-                        }}
-                      >
-                        <ToggleButton value="views">Sett på</ToggleButton>
-                        <ToggleButton value="copies">Kopiert</ToggleButton>
-                      </ToggleButtonGroup>
+                      <SeriesLegend
+                        items={[
+                          { label: "Sett på", color: VIEW_COLOR },
+                          { label: "Kopiert", color: COPY_COLOR },
+                        ]}
+                      />
                     }
                   >
                     <Typography sx={{ maxWidth: 640, fontSize: 16, lineHeight: 1.55 }}>{itemLede}</Typography>
                     <Box>
                       {rankedItems.map((i, n) => {
-                        const value = itemTab === "views" ? i.views : i.copies;
-                        const users = itemTab === "views" ? i.users : i.copyUsers;
+                        const users = Math.max(i.users, i.copyUsers);
                         return (
                           <ListRow key={i.key} columns="24px minmax(160px, 1.5fr) 2fr 110px">
                             <Typography color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
@@ -1314,13 +1302,15 @@ export default function StatistikkPage() {
                                 {featureName(i.feature)}
                               </Typography>
                             </Box>
-                            <Stack direction="row" spacing={1.25} alignItems="center">
-                              <Meter
-                                value={value}
-                                max={maxItemValue}
-                                color={itemTab === "views" ? VIEW_COLOR : COPY_COLOR}
-                              />
-                              <CountText minWidth={34}>{nf.format(value)}</CountText>
+                            <Stack spacing={0.75}>
+                              <Stack direction="row" spacing={1.25} alignItems="center">
+                                <Meter value={i.views} max={maxItemValue} color={VIEW_COLOR} />
+                                <CountText minWidth={34}>{nf.format(i.views)}</CountText>
+                              </Stack>
+                              <Stack direction="row" spacing={1.25} alignItems="center">
+                                <Meter value={i.copies} max={maxItemValue} color={COPY_COLOR} />
+                                <CountText minWidth={34}>{nf.format(i.copies)}</CountText>
+                              </Stack>
                             </Stack>
                             <Typography color="text.secondary" sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
                               {nf.format(users)} {users === 1 ? "bruker" : "brukere"}
