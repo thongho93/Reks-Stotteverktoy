@@ -446,23 +446,6 @@ function featureName(feature: string) {
 // Farger for de to målene som går igjen i hele siden: sett på og kopiert.
 const VIEW_COLOR = "#338ced";
 const COPY_COLOR = "#e76624";
-// Kategorifarger i fast rekkefølge, validert mot mørk flate. Resten samles i «Andre».
-const CATEGORY_COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"];
-const OTHER_COLOR = "#6b7686";
-
-type ShareRow = { key: string; label: string; count: number; color: string; share: number };
-
-function toShareRows(entries: { key: string; label: string; count: number }[], maxNamed = 5): ShareRow[] {
-  const sorted = entries.filter((e) => e.count > 0).sort((a, b) => b.count - a.count);
-  const total = sorted.reduce((sum, e) => sum + e.count, 0);
-  if (total === 0) return [];
-  const named = sorted.slice(0, maxNamed);
-  const restCount = sorted.slice(maxNamed).reduce((sum, e) => sum + e.count, 0);
-  const rows = named.map((e, i) => ({ ...e, color: CATEGORY_COLORS[i] }));
-  if (restCount > 0) rows.push({ key: "__andre", label: "Andre", count: restCount, color: OTHER_COLOR });
-  return rows.map((r) => ({ ...r, share: (r.count / total) * 100 }));
-}
-
 function Meter({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = max > 0 ? Math.max(value > 0 ? 2 : 0, Math.round((value / max) * 100)) : 0;
   return (
@@ -542,43 +525,6 @@ function StatSection({
       </Stack>
       {children}
     </Box>
-  );
-}
-
-function ShareList({ rows, unit, mono }: { rows: ShareRow[]; unit: string; mono?: boolean }) {
-  return (
-    <>
-      <Box
-        role="img"
-        aria-label={`Fordeling av ${unit}`}
-        sx={{ display: "flex", gap: "2px", height: 8, borderRadius: 4, overflow: "hidden" }}
-      >
-        {rows.map((r) => (
-          <Box key={r.key} sx={{ width: `${r.share}%`, bgcolor: r.color }} />
-        ))}
-      </Box>
-      <Box>
-        {rows.map((r) => (
-          <ListRow key={r.key} columns="minmax(100px, 1.6fr) 1fr 44px">
-            <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-              <Box sx={{ width: 10, height: 10, borderRadius: "2px", bgcolor: r.color, flex: "none" }} />
-              <Typography noWrap sx={mono ? { fontFamily: "monospace", fontSize: 13.5 } : undefined}>
-                {r.label}
-              </Typography>
-            </Stack>
-            <Typography sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-              <strong>{r.count.toLocaleString("nb-NO")}</strong>{" "}
-              <Box component="span" sx={{ color: "text.secondary" }}>
-                {unit}
-              </Box>
-            </Typography>
-            <Typography sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-              {Math.round(r.share)} %
-            </Typography>
-          </ListRow>
-        ))}
-      </Box>
-    </>
   );
 }
 
@@ -952,41 +898,29 @@ export default function StatistikkPage() {
     [detail.items]
   );
 
-  const topViewedItem = React.useMemo(
-    () => [...detail.items].sort((a, b) => b.views - a.views).find((i) => i.views > 0),
-    [detail.items]
-  );
-  const topCopiedItem = React.useMemo(
-    () => [...detail.items].sort((a, b) => b.copies - a.copies).find((i) => i.copies > 0),
-    [detail.items]
-  );
-
-  const featureRows = React.useMemo(() => {
-    const byFeature = new Map<string, { feature: string; views: number; copies: number }>();
-    for (const a of detail.actions) {
-      if (a.action !== "view" && a.action !== "copy") continue;
-      const row = byFeature.get(a.feature) ?? { feature: a.feature, views: 0, copies: 0 };
-      if (a.action === "view") row.views += a.count;
-      else row.copies += a.count;
-      byFeature.set(a.feature, row);
-    }
-    return [...byFeature.values()].sort((a, b) => b.views + b.copies - (a.views + a.copies));
-  }, [detail.actions]);
-
   const otherActions = React.useMemo(
     () => detail.actions.filter((a) => a.action !== "view" && a.action !== "copy"),
     [detail.actions]
   );
 
-  const copyPageRows = React.useMemo(
-    () => toShareRows(detail.copyPages.map((p) => ({ key: p.path, label: p.path, count: p.count }))),
-    [detail.copyPages]
-  );
-  const pathShareRows = React.useMemo(
-    () => toShareRows(pathRows.map((p) => ({ key: p.pathKey, label: p.path, count: p.views }))),
-    [pathRows]
-  );
-  const pathUsers = React.useMemo(() => new Map(pathRows.map((p) => [p.pathKey, p.uniqueUsers])), [pathRows]);
+  // Sidevisninger og kopieringer per side i samme liste (samme side-sti i begge datasettene).
+  const pageRows = React.useMemo(() => {
+    const copiesByPath = new Map(detail.copyPages.map((c) => [c.path, c.count]));
+    const known = new Set(pathRows.map((r) => r.path));
+    const fromViews = pathRows.map((r) => ({
+      key: r.pathKey,
+      path: r.path,
+      views: r.views,
+      users: r.uniqueUsers,
+      copies: copiesByPath.get(r.path) ?? 0,
+    }));
+    const copyOnly = detail.copyPages
+      .filter((c) => !known.has(c.path))
+      .map((c) => ({ key: c.path, path: c.path, views: 0, users: 0, copies: c.count }));
+    return [...fromViews, ...copyOnly]
+      .sort((a, b) => b.views + b.copies - (a.views + a.copies))
+      .slice(0, 8);
+  }, [pathRows, detail.copyPages]);
 
   const visibleUsers = React.useMemo(() => {
     return showAllUsers ? aggregatedUsers : aggregatedUsers.slice(0, 5);
@@ -996,116 +930,50 @@ export default function StatistikkPage() {
   const parsedFrom = parseDateKey(from);
   const parsedTo = parseDateKey(to);
   const hasValidHeaderRange = isValidDate(parsedFrom) && isValidDate(parsedTo);
-  const periodRangeLabel = hasValidHeaderRange
-    ? `${formatNorDate(parsedFrom)}–${formatNorDate(parsedTo)}`
-    : "Ugyldig periode";
   const canNavigateForward = hasValidHeaderRange && parsedTo < atStartOfDay(new Date());
 
   const { pageViews, copies, activeUsers, sessions } = periodTotals;
   const copiesPer100 = pageViews > 0 ? (copies / pageViews) * 100 : 0;
-  const hasData = pageViews > 0 || copies > 0;
   const nf = numberFormatter;
   const periodName = viewMode === "week" ? "uke" : viewMode === "month" ? "måned" : "dag";
   const maxRowValue = Math.max(1, ...rows.map((r) => Math.max(r.pageViews, r.copies)));
-  const maxFeatureValue = Math.max(1, ...featureRows.map((f) => Math.max(f.views, f.copies)));
   const maxItemValue = Math.max(1, ...rankedItems.map((i) => Math.max(i.views, i.copies)));
+  const maxPageValue = Math.max(1, ...pageRows.map((r) => Math.max(r.views, r.copies)));
   const maxUserViews = Math.max(1, ...visibleUsers.map((u) => u.pageViews));
 
-  const lede = !hasData
-    ? "Ingen aktivitet i valgt periode."
-    : `${nf.format(activeUsers)} ${activeUsers === 1 ? "bruker" : "brukere"} åpnet appen i ${nf.format(
-        sessions
-      )} ${sessions === 1 ? "økt" : "økter"}, og tekst ble kopiert ${nf.format(copies)} ${
-        copies === 1 ? "gang" : "ganger"
-      }.${
-        copies > 0
-          ? ` Omtrent hver ${Math.max(1, Math.round(pageViews / copies))}. sidevisning ender med at tekst blir kopiert.`
-          : ""
-      }`;
+  const viewCopyLegend = [
+    { label: "Sett på", color: VIEW_COLOR },
+    { label: "Kopiert", color: COPY_COLOR },
+  ];
 
-  const itemLede =
-    topViewedItem || topCopiedItem
-      ? [
-          topViewedItem ? `${topViewedItem.label} er det som oftest åpnes` : null,
-          topCopiedItem ? `${topCopiedItem.label} er det som oftest kopieres` : null,
-        ]
-          .filter(Boolean)
-          .join(", mens ") + "."
-      : "Ingen enkeltelementer er registrert i valgt periode.";
+  // Hver dag, uke eller måned som egen rad. Med bare én rad ville den gjentatt hovedtallene.
+  const showActivity = rows.length > 1;
 
   return (
     <Box sx={pageFrameSx}>
       {isLoading && <LinearProgress sx={{ mb: 2, borderRadius: 999 }} />}
 
       <Box sx={{ maxWidth: 1240, mx: "auto", display: "flex", flexDirection: "column", gap: 4, pb: 2 }}>
-        <Box>
-          <Stack
-            direction="row"
-            alignItems="flex-end"
-            justifyContent="space-between"
-            sx={{ flexWrap: "wrap", columnGap: 3, rowGap: 1, borderBottom: "1px solid", borderColor: "divider" }}
-          >
-            <Box sx={{ pb: 1.25 }}>
-              <Typography
-                component="h1"
-                sx={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  letterSpacing: "0.12em",
-                  textTransform: "uppercase",
-                  color: "primary.main",
-                }}
-              >
-                Statistikk
-              </Typography>
-              <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.25, ml: -0.75 }}>
-                <IconButton
-                  aria-label="Forrige periode"
-                  size="small"
-                  onClick={() => navigatePeriod(-1)}
-                  disabled={isLoading}
-                >
-                  <ChevronLeftRoundedIcon fontSize="small" />
-                </IconButton>
-                <Typography color="text.secondary" sx={{ minWidth: 150, textAlign: "center" }}>
-                  {periodRangeLabel}
-                </Typography>
-                <IconButton
-                  aria-label="Neste periode"
-                  size="small"
-                  onClick={() => navigatePeriod(1)}
-                  disabled={isLoading || !canNavigateForward}
-                >
-                  <ChevronRightRoundedIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-            </Box>
-
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ pb: 1, flexWrap: "wrap", rowGap: 1 }}>
-              <TextField
-                label="Fra"
-                type="date"
-                size="small"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-                sx={{ width: 150 }}
-              />
-              <TextField
-                label="Til"
-                type="date"
-                size="small"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-                sx={{ width: 150 }}
-              />
-              <Button variant="outlined" onClick={fetchStats} disabled={isLoading}>
-                Oppdater
-              </Button>
-            </Stack>
-
-
+        <Stack
+          direction="row"
+          alignItems="flex-end"
+          justifyContent="space-between"
+          sx={{ flexWrap: "wrap", columnGap: 3, rowGap: 1, borderBottom: "1px solid", borderColor: "divider" }}
+        >
+          <Stack direction="row" alignItems="flex-end" spacing={4} sx={{ flexWrap: "wrap", rowGap: 1 }}>
+            <Typography
+              component="h1"
+              sx={{
+                pb: 1.5,
+                fontSize: 12,
+                fontWeight: 600,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+                color: "primary.main",
+              }}
+            >
+              Statistikk
+            </Typography>
             <Stack direction="row" spacing={3} role="group" aria-label="Periode">
               {(
                 [
@@ -1143,7 +1011,48 @@ export default function StatistikkPage() {
               ))}
             </Stack>
           </Stack>
-        </Box>
+
+          {/* Datofeltene viser perioden, så det er ingen egen datotekst ved siden av. */}
+          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ pb: 1, flexWrap: "wrap", rowGap: 1 }}>
+            <IconButton
+              aria-label="Forrige periode"
+              size="small"
+              onClick={() => navigatePeriod(-1)}
+              disabled={isLoading}
+            >
+              <ChevronLeftRoundedIcon fontSize="small" />
+            </IconButton>
+            <TextField
+              label="Fra"
+              type="date"
+              size="small"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              sx={{ width: 150 }}
+            />
+            <TextField
+              label="Til"
+              type="date"
+              size="small"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              sx={{ width: 150 }}
+            />
+            <IconButton
+              aria-label="Neste periode"
+              size="small"
+              onClick={() => navigatePeriod(1)}
+              disabled={isLoading || !canNavigateForward}
+            >
+              <ChevronRightRoundedIcon fontSize="small" />
+            </IconButton>
+            <Button variant="outlined" onClick={fetchStats} disabled={isLoading} sx={{ ml: 1 }}>
+              Oppdater
+            </Button>
+          </Stack>
+        </Stack>
 
         {error && <Typography color="error">{error}</Typography>}
 
@@ -1152,29 +1061,23 @@ export default function StatistikkPage() {
             <Box
               sx={{
                 display: "grid",
-                gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.2fr) minmax(0, 1fr)" },
+                gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1fr) minmax(0, 1.2fr)" },
                 columnGap: 5,
                 rowGap: 3,
-                alignItems: "center",
+                alignItems: "end",
               }}
             >
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                <Typography color="text.secondary">
-                  {viewMode === "day" ? "Valgt dag" : viewMode === "week" ? "Valgt uke" : "Valgt måned"}
+              <Stack direction="row" alignItems="baseline" sx={{ flexWrap: "wrap", columnGap: 2, rowGap: 0.5 }}>
+                <Typography
+                  component="div"
+                  sx={{ fontSize: { xs: 48, sm: 64 }, fontWeight: 700, lineHeight: 1, letterSpacing: "-0.035em" }}
+                >
+                  {nf.format(pageViews)}
                 </Typography>
-                <Stack direction="row" alignItems="baseline" sx={{ flexWrap: "wrap", columnGap: 2, rowGap: 0.5 }}>
-                  <Typography
-                    component="div"
-                    sx={{ fontSize: { xs: 48, sm: 64 }, fontWeight: 700, lineHeight: 1, letterSpacing: "-0.035em" }}
-                  >
-                    {nf.format(pageViews)}
-                  </Typography>
-                  <Typography sx={{ fontSize: 18, fontWeight: 500, color: "text.secondary" }}>
-                    sidevisninger
-                  </Typography>
-                </Stack>
-                <Typography sx={{ maxWidth: 560, fontSize: 15, lineHeight: 1.5 }}>{lede}</Typography>
-              </Box>
+                <Typography sx={{ fontSize: 18, fontWeight: 500, color: "text.secondary" }}>
+                  sidevisninger
+                </Typography>
+              </Stack>
 
               <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
                 <Box sx={{ pr: 2 }}>
@@ -1184,9 +1087,6 @@ export default function StatistikkPage() {
                   <Typography sx={{ mt: 0.5, fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em" }}>
                     {nf.format(copies)}
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Tekst kopiert
-                  </Typography>
                 </Box>
                 <Box sx={{ px: 2, borderLeft: "1px solid", borderColor: "divider" }}>
                   <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
@@ -1195,9 +1095,6 @@ export default function StatistikkPage() {
                   <Typography sx={{ mt: 0.5, fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em" }}>
                     {copiesPer100.toLocaleString("nb-NO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   </Typography>
-                  <Box sx={{ display: "flex", mt: 1 }}>
-                    <Meter value={Math.min(100, copiesPer100 * 4)} max={100} color={COPY_COLOR} />
-                  </Box>
                 </Box>
                 <Box sx={{ pl: 2, borderLeft: "1px solid", borderColor: "divider" }}>
                   <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
@@ -1224,17 +1121,9 @@ export default function StatistikkPage() {
             >
               <StatSection
                 title="Hva ser de på og kopierer"
-                subtitle="Enkeltelementer: produkter, råd, faner og interaksjoner"
-                action={
-                  <SeriesLegend
-                    items={[
-                      { label: "Sett på", color: VIEW_COLOR },
-                      { label: "Kopiert", color: COPY_COLOR },
-                    ]}
-                  />
-                }
+                subtitle="Produkter, råd, faner og interaksjoner"
+                action={<SeriesLegend items={viewCopyLegend} />}
               >
-                <Typography sx={{ maxWidth: 640, fontSize: 16, lineHeight: 1.55 }}>{itemLede}</Typography>
                 <Box>
                   {rankedItems.map((i, n) => {
                     const users = Math.max(i.users, i.copyUsers);
@@ -1271,41 +1160,6 @@ export default function StatistikkPage() {
                     </Typography>
                   )}
                 </Box>
-              </StatSection>
-              <StatSection
-                title="Hva brukes appen til"
-                subtitle="Handlinger per funksjon"
-                action={
-                  <SeriesLegend
-                    items={[
-                      { label: "Sett på", color: VIEW_COLOR },
-                      { label: "Kopiert", color: COPY_COLOR },
-                    ]}
-                  />
-                }
-              >
-                <Box>
-                  {featureRows.map((f) => (
-                    <ListRow key={f.feature} columns="minmax(124px, 0.9fr) 2fr">
-                      <Typography>{featureName(f.feature)}</Typography>
-                      <Stack spacing={0.75}>
-                        <Stack direction="row" spacing={1.25} alignItems="center">
-                          <Meter value={f.views} max={maxFeatureValue} color={VIEW_COLOR} />
-                          <CountText>{nf.format(f.views)}</CountText>
-                        </Stack>
-                        <Stack direction="row" spacing={1.25} alignItems="center">
-                          <Meter value={f.copies} max={maxFeatureValue} color={COPY_COLOR} />
-                          <CountText>{nf.format(f.copies)}</CountText>
-                        </Stack>
-                      </Stack>
-                    </ListRow>
-                  ))}
-                  {!loadingTotals && featureRows.length === 0 && (
-                    <Typography color="text.secondary" sx={{ borderTop: "1px solid", borderColor: "divider", pt: 1.5 }}>
-                      Ingen data i valgt periode.
-                    </Typography>
-                  )}
-                </Box>
                 {otherActions.length > 0 && (
                   <Typography variant="body2" color="text.secondary">
                     Andre handlinger:{" "}
@@ -1315,40 +1169,10 @@ export default function StatistikkPage() {
                   </Typography>
                 )}
               </StatSection>
-              <StatSection title="Hva brukes mest" subtitle="Fordeling av sidevisninger på sider">
-                {pathShareRows.length > 0 ? (
-                  <ShareList
-                    rows={pathShareRows.map((r) => ({
-                      ...r,
-                      label: r.key === "__andre" ? "Andre sider" : r.label,
-                    }))}
-                    unit="visninger"
-                    mono
-                  />
-                ) : (
-                  !loadingTotals && <Typography color="text.secondary">Ingen path-data i valgt periode.</Typography>
-                )}
-                {pathUsers.size > 0 && (
-                  <Typography variant="body2" color="text.secondary">
-                    Flest unike brukere:{" "}
-                    {[...pathRows]
-                      .sort((a, b) => b.uniqueUsers - a.uniqueUsers)
-                      .slice(0, 3)
-                      .map((p) => `${p.path} (${nf.format(p.uniqueUsers)})`)
-                      .join(", ")}
-                  </Typography>
-                )}
-              </StatSection>
-              <StatSection title="Hvor kopieres det" subtitle="Kopieringer per side, uten innhold">
-                {copyPageRows.length > 0 ? (
-                  <ShareList rows={copyPageRows} unit="kopieringer" mono />
-                ) : (
-                  !loadingTotals && <Typography color="text.secondary">Ingen data i valgt periode.</Typography>
-                )}
-              </StatSection>
+
               <StatSection
-                title={`Aktivitet per ${periodName}`}
-                subtitle="Sidevisninger og kopieringer i valgt periode"
+                title="Hvilke sider brukes"
+                subtitle="Sidevisninger og kopieringer per side"
                 action={
                   <SeriesLegend
                     items={[
@@ -1359,31 +1183,74 @@ export default function StatistikkPage() {
                 }
               >
                 <Box>
-                  {rows.map((r) => (
-                    <ListRow key={r.key} columns="minmax(100px, 0.9fr) 2fr">
-                      <Typography>{r.label}</Typography>
+                  {pageRows.map((r) => (
+                    <ListRow key={r.key} columns="minmax(124px, 0.9fr) 2fr">
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontFamily: "monospace", fontSize: 13.5 }}>
+                          {r.path}
+                        </Typography>
+                        {r.users > 0 && (
+                          <Typography variant="caption" color="text.secondary">
+                            {nf.format(r.users)} {r.users === 1 ? "bruker" : "brukere"}
+                          </Typography>
+                        )}
+                      </Box>
                       <Stack spacing={0.75}>
                         <Stack direction="row" spacing={1.25} alignItems="center">
-                          <Meter value={r.pageViews} max={maxRowValue} color={VIEW_COLOR} />
-                          <CountText>{nf.format(r.pageViews)}</CountText>
+                          <Meter value={r.views} max={maxPageValue} color={VIEW_COLOR} />
+                          <CountText>{nf.format(r.views)}</CountText>
                         </Stack>
                         <Stack direction="row" spacing={1.25} alignItems="center">
-                          <Meter value={r.copies} max={maxRowValue} color={COPY_COLOR} />
+                          <Meter value={r.copies} max={maxPageValue} color={COPY_COLOR} />
                           <CountText>{nf.format(r.copies)}</CountText>
                         </Stack>
                       </Stack>
                     </ListRow>
                   ))}
-                  {!loadingTotals && rows.length === 0 && (
+                  {!loadingTotals && pageRows.length === 0 && (
                     <Typography color="text.secondary" sx={{ borderTop: "1px solid", borderColor: "divider", pt: 1.5 }}>
                       Ingen data i valgt periode.
                     </Typography>
                   )}
                 </Box>
               </StatSection>
+
+              {showActivity && (
+                <StatSection
+                  title={`Aktivitet per ${periodName}`}
+                  subtitle="Sidevisninger og kopieringer"
+                  action={
+                    <SeriesLegend
+                      items={[
+                        { label: "Sidevisninger", color: VIEW_COLOR },
+                        { label: "Kopieringer", color: COPY_COLOR },
+                      ]}
+                    />
+                  }
+                >
+                  <Box>
+                    {rows.map((r) => (
+                      <ListRow key={r.key} columns="minmax(100px, 0.9fr) 2fr">
+                        <Typography>{r.label}</Typography>
+                        <Stack spacing={0.75}>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={r.pageViews} max={maxRowValue} color={VIEW_COLOR} />
+                            <CountText>{nf.format(r.pageViews)}</CountText>
+                          </Stack>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={r.copies} max={maxRowValue} color={COPY_COLOR} />
+                            <CountText>{nf.format(r.copies)}</CountText>
+                          </Stack>
+                        </Stack>
+                      </ListRow>
+                    ))}
+                  </Box>
+                </StatSection>
+              )}
+
               <StatSection
                 title="Hvem bruker appen"
-                subtitle="Sett på og kopiert, per bruker"
+                subtitle="Sidevisninger og kopieringer per bruker"
                 action={
                   <Button size="small" variant="outlined" onClick={() => setShowAllUsers((v) => !v)}>
                     {showAllUsers ? "Vis topp 5" : "Vis alle"}
@@ -1435,12 +1302,6 @@ export default function StatistikkPage() {
                     </Typography>
                   )}
                 </Box>
-                <SeriesLegend
-                  items={[
-                    { label: "Sidevisninger", color: VIEW_COLOR },
-                    { label: "Kopieringer", color: COPY_COLOR },
-                  ]}
-                />
               </StatSection>
             </Box>
           </>
