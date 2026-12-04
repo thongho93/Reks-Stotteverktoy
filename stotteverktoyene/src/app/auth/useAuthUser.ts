@@ -16,7 +16,7 @@ const OWNER_UID = (import.meta as any)?.env?.VITE_OWNER_UID || "uFRgce8mJjaVeDjq
 // Kun for lokal testing: viser appen som admin uten innlogging. import.meta.env.DEV er false
 // i produksjonsbygg. Firebase ser deg fortsatt som utlogget, så firestore.rules avviser
 // lagring og sletting, og data som krever admin lastes ikke.
-const DEV_ADMIN =
+export const DEV_ADMIN =
   import.meta.env.DEV &&
   import.meta.env.VITE_SKIP_LOGIN === "true" &&
   import.meta.env.VITE_DEV_ADMIN === "true";
@@ -37,10 +37,11 @@ export function useAuthUser() {
       setUser(u as AppUser | null);
 
       if (!u) {
-        setIsOwner(false);
+        // Fake admin er også eier, slik at eier-handlinger (rekspert-roller, fjerne admin) kan testes.
+        setIsOwner(DEV_ADMIN);
         setIsAdmin(DEV_ADMIN);
         setIsRekspert(false);
-        setRole(DEV_ADMIN ? "admin" : "user");
+        setRole(DEV_ADMIN ? "owner" : "user");
         setIsApproved(true);
         setFirstName(null);
         setAvatarUrl(null);

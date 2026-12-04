@@ -15,7 +15,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import { signOut } from "firebase/auth";
 import { auth } from "../../firebase/firebase";
-import { useAuthUser } from "./useAuthUser";
+import { DEV_ADMIN, useAuthUser } from "./useAuthUser";
 import { useColorMode } from "../../styles/colorModeContext";
 import { LogOutIcon, MoonIcon, SparklesIcon, SunIcon, UserIcon } from "../navIcons";
 import styles from "../../styles/standardTekstPage.module.css";
@@ -39,10 +39,13 @@ export function ProfileMenu() {
   const navigate = useNavigate();
   const open = Boolean(anchorEl);
 
-  if (loading || !user) return null;
+  // Kun dev: med fake admin finnes det ingen Firebase-bruker, men profilmenyen skal likevel vises.
+  const isFakeDevUser = !user && DEV_ADMIN;
+  if (loading || (!user && !isFakeDevUser)) return null;
 
+  const email = user?.email ?? (isFakeDevUser ? "dev-admin@lokal" : "");
   const roleLabel = isOwner ? "Eier" : isAdmin ? "Admin" : "Bruker";
-  const avatarLabel = (firstName?.trim()?.[0] || user.email?.trim()?.[0] || "?").toUpperCase();
+  const avatarLabel = (firstName?.trim()?.[0] || email.trim()[0] || "?").toUpperCase();
 
   const handleOpen = (e: React.MouseEvent<HTMLElement>) => setAnchorEl(e.currentTarget);
   const handleClose = () => setAnchorEl(null);
@@ -124,7 +127,7 @@ export function ProfileMenu() {
               </Box>
             </Box>
             <Typography noWrap sx={{ fontSize: 12.5, color: "text.secondary", lineHeight: 1.4 }}>
-              {user.email ?? ""}
+              {email}
             </Typography>
           </Box>
         </Box>

@@ -40,7 +40,8 @@ import {
   deleteField,
 } from "firebase/firestore";
 import { db } from "../../firebase/firebase";
-import { useAuthUser } from "./useAuthUser";
+import { DEV_ADMIN, useAuthUser } from "./useAuthUser";
+import { DEV_MOCK_USER, DEV_MOCK_USERS } from "./devMockData";
 import styles from "../../styles/standardTekstPage.module.css";
 import { compressAvatarToDataUrl, estimateAvatarBytes } from "../../app/auth/avatarUtils";
 
@@ -57,7 +58,21 @@ type RegisteredUserRow = {
 
 export function ProfilePage() {
   const navigate = useNavigate();
-  const { user, loading, isAdmin, isOwner, firstName, avatarUrl } = useAuthUser();
+  const {
+    user: authUser,
+    loading,
+    isAdmin,
+    isOwner,
+    firstName: authFirstName,
+    avatarUrl,
+  } = useAuthUser();
+
+  // Kun dev: med fake admin finnes det ingen Firebase-bruker. Da bruker siden mock-data og
+  // lokale endringer i stedet for Firestore, slik at hele siden kan testes.
+  const isFakeDevUser = !authUser && DEV_ADMIN;
+  const user: { uid: string; email: string | null } | null =
+    authUser ?? (isFakeDevUser ? DEV_MOCK_USER : null);
+  const firstName = authFirstName ?? (isFakeDevUser ? DEV_MOCK_USER.firstName : null);
 
   const [draftFirstName, setDraftFirstName] = React.useState<string>(firstName ?? "");
   const [draftAvatarUrl, setDraftAvatarUrl] = React.useState<string>(avatarUrl ?? "");
@@ -95,7 +110,7 @@ export function ProfilePage() {
     setDemoteError(null);
 
     try {
-      await deleteDoc(doc(db, "admins", target.uid));
+      if (!isFakeDevUser) await deleteDoc(doc(db, "admins", target.uid));
 
       setRegisteredUsers((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, role: "Bruker" } : u))
@@ -152,6 +167,12 @@ export function ProfilePage() {
 
     const run = async () => {
       if (!isAdmin) return;
+
+      if (isFakeDevUser) {
+        setRegisteredUsers(DEV_MOCK_USERS);
+        return;
+      }
+
       setLoadingUsers(true);
       setUsersError(null);
 
@@ -246,7 +267,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin]);
+  }, [isAdmin, isFakeDevUser]);
 
   if (loading) {
     return (
@@ -334,6 +355,12 @@ export function ProfilePage() {
     }
 
     setSaving(true);
+    if (isFakeDevUser) {
+      // Kun dev: ingenting lagres, men siden oppfører seg som om det gikk bra.
+      setSaved(true);
+      setSaving(false);
+      return;
+    }
     try {
       // Update profile in users/{uid}
       await updateDoc(doc(db, "users", user.uid), {
@@ -376,7 +403,7 @@ export function ProfilePage() {
     setDeleteUserError(null);
 
     try {
-      await deleteDoc(doc(db, "users", deleteUserTarget.uid));
+      if (!isFakeDevUser) await deleteDoc(doc(db, "users", deleteUserTarget.uid));
       setRegisteredUsers((prev) => prev.filter((u) => u.uid !== deleteUserTarget.uid));
       setDeleteUserTarget(null);
     } catch (err) {
@@ -394,11 +421,13 @@ export function ProfilePage() {
     setApproveError(null);
 
     try {
-      await updateDoc(doc(db, "users", target.uid), {
-        approved: true,
-        approvedAt: serverTimestamp(),
-        approvedBy: user.uid,
-      });
+      if (!isFakeDevUser) {
+        await updateDoc(doc(db, "users", target.uid), {
+          approved: true,
+          approvedAt: serverTimestamp(),
+          approvedBy: user.uid,
+        });
+      }
 
       setRegisteredUsers((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, approved: true } : u))
@@ -418,16 +447,18 @@ export function ProfilePage() {
     setPromoteError(null);
 
     try {
-      await setDoc(
-        doc(db, "admins", target.uid),
-        {
-          uid: target.uid,
-          email: (target.email || "").toLowerCase(),
-          promotedAt: serverTimestamp(),
-          promotedBy: user.uid,
-        },
-        { merge: true }
-      );
+      if (!isFakeDevUser) {
+        await setDoc(
+          doc(db, "admins", target.uid),
+          {
+            uid: target.uid,
+            email: (target.email || "").toLowerCase(),
+            promotedAt: serverTimestamp(),
+            promotedBy: user.uid,
+          },
+          { merge: true }
+        );
+      }
 
       setRegisteredUsers((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, role: "Admin" } : u))
@@ -448,22 +479,24 @@ export function ProfilePage() {
     setRekspertError(null);
 
     try {
-      // Source of truth: users/{uid}
-      await setDoc(
-        doc(db, "users", target.uid),
-        {
-          role: "rekspert",
-          isRekspert: true,
-          rekspertAt: serverTimestamp(),
-          rekspertBy: user.uid,
-        },
-        { merge: true }
-      );
+      if (!isFakeDevUser) {
+        // Source of truth: users/{uid}
+        await setDoc(
+          doc(db, "users", target.uid),
+          {
+            role: "rekspert",
+            isRekspert: true,
+            rekspertAt: serverTimestamp(),
+            rekspertBy: user.uid,
+          },
+          { merge: true }
+        );
 
-      // Back-compat: also keep the root owner roles map in sync
-      await updateDoc(doc(db, "owners", OWNER_UID), {
-        [`roles.${target.uid}`]: "rekspert",
-      });
+        // Back-compat: also keep the root owner roles map in sync
+        await updateDoc(doc(db, "owners", OWNER_UID), {
+          [`roles.${target.uid}`]: "rekspert",
+        });
+      }
 
       setRegisteredUsers((prev) =>
         prev.map((u) =>
@@ -492,22 +525,24 @@ export function ProfilePage() {
     setRekspertError(null);
 
     try {
-      // Source of truth: users/{uid}
-      await setDoc(
-        doc(db, "users", target.uid),
-        {
-          role: "user",
-          isRekspert: false,
-          rekspertRemovedAt: serverTimestamp(),
-          rekspertRemovedBy: user.uid,
-        },
-        { merge: true }
-      );
+      if (!isFakeDevUser) {
+        // Source of truth: users/{uid}
+        await setDoc(
+          doc(db, "users", target.uid),
+          {
+            role: "user",
+            isRekspert: false,
+            rekspertRemovedAt: serverTimestamp(),
+            rekspertRemovedBy: user.uid,
+          },
+          { merge: true }
+        );
 
-      // Back-compat: also remove from the root owner roles map
-      await updateDoc(doc(db, "owners", OWNER_UID), {
-        [`roles.${target.uid}`]: deleteField(),
-      });
+        // Back-compat: also remove from the root owner roles map
+        await updateDoc(doc(db, "owners", OWNER_UID), {
+          [`roles.${target.uid}`]: deleteField(),
+        });
+      }
 
       setRegisteredUsers((prev) =>
         prev.map((u) =>
