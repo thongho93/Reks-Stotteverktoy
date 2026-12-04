@@ -12,6 +12,10 @@ Fake admin er også eier (`isOwner`), og profilmenyen og `/profil` vises med en 
 
 Begrensning: Firebase ser deg fortsatt som utlogget. Ellers avviser `firestore.rules` lagring, sletting og data som krever innlogging. Gjelder ikke rollen Rekspert (`isRekspert` er alltid false med fake admin). Trenger en test ekte skrivetilgang, må brukeren selv logge inn i nettleserpanelet.
 
+## Plattform: Windows i produksjon, Mac og Windows i dev
+
+Appen bygges for bruk på Windows. I produksjon er det Windows som gjelder, så hurtigtaster, snarveishint og tekster skal være tilpasset Windows (Ctrl, ikke ⌘). I dev tester brukeren både på Mac og Windows. Mac-tilpasset hurtigtast eller hint (for eksempel «⌘ + Enter») er derfor greit i dev, men ikke nødvendig i produksjon. Ikke bygg ekstra Mac-støtte i produksjon med mindre brukeren ber om det. Koden som allerede godtar både Cmd og Ctrl kan stå.
+
 ## Release notes
 
 Når en branch endrer noe brukerne merker, legg et nytt innslag øverst i `stotteverktoyene/src/releaseNotes/releases.json` før merge. Format og regler står i `stotteverktoyene/src/releaseNotes/README.md`. Skriv for brukerne i apotekene, ikke for utviklere.
