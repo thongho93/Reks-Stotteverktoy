@@ -26,6 +26,7 @@ import NotesRoundedIcon from "@mui/icons-material/NotesRounded";
 import ChecklistRoundedIcon from "@mui/icons-material/ChecklistRounded";
 import StarBorderRoundedIcon from "@mui/icons-material/StarBorderRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import { alpha } from "@mui/material/styles";
 import { buildPasteHtml, escapeHtml, NOTE_ALLOWED_STYLE_PROPS } from "../../../shared/lib/richText";
 import type { NoteChecklistItem, NoteDraft } from "../types";
 import {
@@ -34,6 +35,7 @@ import {
   normalizeLinkUrl,
   sortChecklistItems,
   stripHtml,
+  tagColor,
 } from "../utils/noteUtils";
 import { ColorPicker } from "./ColorPicker";
 import { AutoDeleteField } from "./AutoDeleteField";
@@ -495,15 +497,23 @@ export function NoteEditor({
       {/* Tags + farge */}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25, pt: 1.25, borderTop: "1px solid", borderColor: "divider" }}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, alignItems: "center" }}>
-          {draft.tags.map((tag) => (
-            <Chip
-              key={tag}
-              label={`#${tag}`}
-              size="small"
-              onDelete={() => onChange({ tags: draft.tags.filter((t) => t !== tag) })}
-              sx={{ bgcolor: "action.selected", color: "primary.main", fontWeight: 600 }}
-            />
-          ))}
+          {draft.tags.map((tag) => {
+            const color = tagColor(tag);
+            return (
+              <Chip
+                key={tag}
+                label={`#${tag}`}
+                size="small"
+                onDelete={() => onChange({ tags: draft.tags.filter((t) => t !== tag) })}
+                sx={{
+                  bgcolor: alpha(color, 0.2),
+                  color,
+                  fontWeight: 600,
+                  "& .MuiChip-deleteIcon": { color: alpha(color, 0.7), "&:hover": { color } },
+                }}
+              />
+            );
+          })}
           <TagAdder
             suggestions={tagSuggestions.filter((t) => !draft.tags.includes(t))}
             onAdd={(raw) => {
