@@ -77,6 +77,16 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
   React.useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   const terms = React.useMemo(() => getHighlightTerms(query), [query]);
+  // Tagger utheves både for vanlige søkeord og for #tag-termer.
+  const tagTerms = React.useMemo(
+    () =>
+      query
+        .toLocaleLowerCase("nb-NO")
+        .split(/\s+/)
+        .map((t) => t.replace(/^#/, ""))
+        .filter((t) => t.length > 0),
+    [query],
+  );
   const accent = note.color ? NOTE_COLOR_ACCENTS[note.color] : null;
 
   const preview = React.useMemo(
@@ -87,7 +97,13 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
   const checklistActive = note.checklistItems.filter((i) => !i.done);
   const checklistDone = note.checklistItems.length - checklistActive.length;
   const checklistTotal = note.checklistItems.length;
-  const shownChecklist = [...checklistActive, ...note.checklistItems.filter((i) => i.done)].slice(0, MAX_CHECKLIST_ROWS);
+  const matchesTerms = (text: string) => terms.length > 0 && terms.some((t) => text.toLocaleLowerCase("nb-NO").includes(t));
+  // Under søk vises punkter som treffer først, så treffet ikke skjules bak «+N til».
+  const shownChecklist = [
+    ...note.checklistItems.filter((i) => matchesTerms(i.text)),
+    ...checklistActive.filter((i) => !matchesTerms(i.text)),
+    ...note.checklistItems.filter((i) => i.done && !matchesTerms(i.text)),
+  ].slice(0, MAX_CHECKLIST_ROWS);
   const hiddenChecklist = checklistTotal - shownChecklist.length;
 
   const triggerCopy = () => {
@@ -233,7 +249,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
         >
           <Highlight text={note.title || "Uten tittel"} terms={terms} />
         </Typography>
-        <Tooltip title={note.isFavorite ? "Fjern fra favoritter" : "Legg til i favoritter"}>
+        <Tooltip title={note.isFavorite ? "Fjern fra favoritter" : "Merk som favoritt (festes øverst)"}>
           <IconButton
             size="small"
             aria-label={note.isFavorite ? "Fjern fra favoritter" : "Legg til i favoritter"}
@@ -329,7 +345,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
           {note.tags.slice(0, MAX_TAGS).map((tag) => (
             <Chip
               key={tag}
-              label={`#${tag}`}
+              label={<Highlight text={`#${tag}`} terms={tagTerms} />}
               size="small"
               onClick={(e) => {
                 e.stopPropagation();
