@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   Box,
   Typography,
-  TextField,
   Button,
   IconButton,
   LinearProgress,
@@ -14,6 +13,7 @@ import { collection, getDocs } from "firebase/firestore";
 import { auth, db } from "../../../firebase/firebase";
 import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
 import { buildMockUsageDay } from "../lib/devMockUsage";
+import PeriodPicker from "../components/PeriodPicker";
 import { pageFrameSx } from "../../../app/pageLayout";
 
 type ViewMode = "day" | "week" | "month";
@@ -1012,7 +1012,7 @@ export default function StatistikkPage() {
             </Stack>
           </Stack>
 
-          {/* Datofeltene viser perioden, så det er ingen egen datotekst ved siden av. */}
+          {/* Kalenderknappen viser perioden, så det er ingen egen datotekst ved siden av. */}
           <Stack direction="row" spacing={0.5} alignItems="center" sx={{ pb: 1, flexWrap: "wrap", rowGap: 1 }}>
             <IconButton
               aria-label="Forrige periode"
@@ -1022,23 +1022,14 @@ export default function StatistikkPage() {
             >
               <ChevronLeftRoundedIcon fontSize="small" />
             </IconButton>
-            <TextField
-              label="Fra"
-              type="date"
-              size="small"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              InputLabelProps={{ shrink: true }}
-              sx={{ width: 150 }}
-            />
-            <TextField
-              label="Til"
-              type="date"
-              size="small"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              InputLabelProps={{ shrink: true }}
-              sx={{ width: 150 }}
+            <PeriodPicker
+              from={from}
+              to={to}
+              disabled={isLoading}
+              onChange={(nextFrom, nextTo) => {
+                setFrom(nextFrom);
+                setTo(nextTo);
+              }}
             />
             <IconButton
               aria-label="Neste periode"
