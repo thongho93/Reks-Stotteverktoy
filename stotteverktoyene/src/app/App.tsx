@@ -958,12 +958,17 @@ function Layout() {
   return isSplitEmbedded() ? <EmbeddedLayout /> : <FullLayout />;
 }
 
-/** Høyre panel i delt visning: samme sider, men uten meny. Snakker med hovedvinduet via meldinger. */
+/** Panelet kan ikke åpne en ny delt visning inni seg selv. */
+const NO_SPLIT: SidebarSplitProps = { available: false, active: false, onToggle: () => {}, onOpen: () => {} };
+
+/** Høyre panel i delt visning: samme sider og egen meny. Snakker med hovedvinduet via meldinger. */
 function EmbeddedLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
   const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
+  // Egen tilstand, ikke lagret: hovedvinduets valg av smal/bred meny skal ikke påvirkes.
+  const [collapsed, setCollapsed] = React.useState(true);
 
   React.useEffect(() => {
     installCopyTracking();
@@ -994,6 +999,8 @@ function EmbeddedLayout() {
     <NavigationGuardProvider>
       <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
         <GlobalSearch open={searchOpen} onClose={closeSearch} />
+        {/* Panelet har sin egen meny som styrer siden i panelet. Den starter smal for å spare plass. */}
+        <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} split={NO_SPLIT} />
         <Box component="main" sx={{ flex: 1, minWidth: 0, p: 2, display: "flex", flexDirection: "column", overflow: "hidden" }}>
           <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
         </Box>
