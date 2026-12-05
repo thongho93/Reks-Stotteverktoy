@@ -41,6 +41,7 @@ import { AccentSelection } from "../../../styles/AccentSelection";
 
 import { OMEQRow, type OMEQRowValue } from "../components/OMEQRow";
 import { useAutoVnrPreference } from "../../../shared/hooks/useAutoVnrPreference";
+import { logItem } from "../../../shared/services/usage";
 import { useVnrAutoPaste } from "../../../shared/hooks/useVnrAutoPaste";
 import {
   buildProductIndex,
@@ -168,6 +169,7 @@ export default function OMEQPage() {
   const [showInfoTable, setShowInfoTable] = useState(false);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
   const lastCopiedVedtakSummaryRef = useRef<string | null>(null);
+  const loggedProductsRef = useRef<Set<string>>(new Set());
   // Når avhaket legges en ekstra linje til i auto-kopien om at oppgitt lege er
   // kundens fastlege / jobber ved fastlegens kontor.
   const [erFastlege, setErFastlege] = useState(false);
@@ -272,6 +274,7 @@ export default function OMEQPage() {
     setCopyToastMessage(null);
     setErFastlege(false);
     lastCopiedVedtakSummaryRef.current = null;
+    loggedProductsRef.current = new Set();
   }, []);
 
   useEffect(() => {
@@ -414,16 +417,30 @@ export default function OMEQPage() {
     void copyVedtakSummary(vedtakSummaryText).then((ok) => {
       if (ok) {
         lastCopiedVedtakSummaryRef.current = vedtakSummaryText;
+        void logItem("omeq", "copy", "vedtak_auto", "Vedtaksoppsummering (auto)");
       }
       setCopyToastMessage(ok ? "Kopiert til utklippstavle" : "Kunne ikke kopiere automatisk");
     });
   }, [canCopyVedtakSummary, vedtakSummaryText, copyVedtakSummary]);
+
+  // Logger hvilke opioider (fra produktkatalogen) det regnes OMEQ for, én gang per produkt per
+  // beregning. Fritekst fra feltene logges aldri, bare produktnavnet katalogen gjenkjenner.
+  useEffect(() => {
+    for (const r of rows) {
+      if (!r.doseText.trim()) continue;
+      const product = parseMedicationInput(r.medicationText, productIndex).product;
+      if (!product || loggedProductsRef.current.has(product.name)) continue;
+      loggedProductsRef.current.add(product.name);
+      void logItem("omeq", "view", `produkt_${product.name}`, product.name);
+    }
+  }, [rows, productIndex]);
 
   // Manuell kopiering: nyttig når utklippstavlen har blitt overskrevet siden auto-kopien.
   const copyVedtakSummaryAgain = useCallback(() => {
     void copyVedtakSummary(vedtakSummaryText).then((ok) => {
       if (ok) {
         lastCopiedVedtakSummaryRef.current = vedtakSummaryText;
+        void logItem("omeq", "copy", "vedtak_manuell", "Vedtaksoppsummering (manuell)");
       }
       setCopyToastMessage(ok ? "Kopiert til utklippstavle" : "Kunne ikke kopiere");
     });

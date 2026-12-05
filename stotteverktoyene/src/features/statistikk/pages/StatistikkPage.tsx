@@ -1,38 +1,20 @@
 import * as React from "react";
 import {
   Box,
-  Paper,
   Typography,
-  TextField,
   Button,
   IconButton,
-  Chip,
-  Divider,
   LinearProgress,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  TableContainer,
   Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Switch,
-  FormControlLabel,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  List,
-  ListItem,
-  ListItemText,
 } from "@mui/material";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
-import { db } from "../../../firebase/firebase";
-import { PAGE_GUTTER_X, PAGE_GUTTER_Y, PAGE_MAX_WIDTH } from "../../../app/pageLayout";
+import { collection, getDocs } from "firebase/firestore";
+import { auth, db } from "../../../firebase/firebase";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
+import { buildMockUsageDay } from "../lib/devMockUsage";
+import PeriodPicker from "../components/PeriodPicker";
+import { pageFrameSx } from "../../../app/pageLayout";
 
 type ViewMode = "day" | "week" | "month";
 
@@ -41,7 +23,6 @@ type TotalsRow = {
   label: string;
   pageViews: number;
   copies: number;
-  searches: number;
 };
 
 type UserAggRow = {
@@ -50,11 +31,8 @@ type UserAggRow = {
   email?: string;
   displayName?: string;
   pageViews: number;
-  standardtekstOpens: number;
   copies: number;
-  searches: number;
   lastPage?: string;
-  lastStandardtekstId?: string;
   updatedAt?: { toMillis: () => number };
 };
 
@@ -65,11 +43,54 @@ type PathUsageRow = {
   uniqueUsers: number;
 };
 
+type ItemRow = {
+  key: string;
+  feature: string;
+  label: string;
+  views: number;
+  copies: number;
+  users: number;
+  copyUsers: number;
+};
+
+type ActionRow = { feature: string; action: string; count: number };
+
+type DetailStats = {
+  items: ItemRow[];
+  actions: ActionRow[];
+  copyPages: { path: string; count: number }[];
+};
+
+const EMPTY_DETAIL: DetailStats = { items: [], actions: [], copyPages: [] };
+
+const FEATURE_NAMES: Record<string, string> = {
+  home: "Forsiden",
+  omeq: "OMEQ-beregning",
+  lagerbeholdning: "Lagerbeholdning",
+  standardtekster: "Standardtekster",
+  interaksjoner: "Interaksjonssøk",
+  produktograd: "Produkt og råd",
+  anbrudd: "Innkjøp og anbrudd",
+  produktskjema: "Produktskjema",
+  tilbakemelding: "Notater",
+  profil: "Profil",
+  statistikk: "Statistikk",
+  rekspert: "Rekspert",
+  other: "Annet",
+};
+
+const ACTION_NAMES: Record<string, string> = {
+  view: "Sett på",
+  copy: "Kopiert",
+  search: "Søkt",
+  analyse: "Lagerliste analysert",
+  kopiert_med_tittel: "Notat kopiert med tittel",
+  kopiert_uten_tittel: "Notat kopiert uten tittel",
+};
+
 type PeriodTotals = {
   pageViews: number;
   copies: number;
-  searches: number;
-  standardtekstOpens: number;
   activeUsers: number;
   sessions: number;
 };
@@ -77,8 +98,6 @@ type PeriodTotals = {
 const EMPTY_PERIOD_TOTALS: PeriodTotals = {
   pageViews: 0,
   copies: 0,
-  searches: 0,
-  standardtekstOpens: 0,
   activeUsers: 0,
   sessions: 0,
 };
@@ -231,7 +250,6 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
       weekEnd: Date;
       pageViews: number;
       copies: number;
-      searches: number;
     }
   >();
 
@@ -249,12 +267,10 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
         weekEnd: endOfIsoWeekSunday(d),
         pageViews: r.pageViews,
         copies: r.copies,
-        searches: r.searches,
       });
     } else {
       prev.pageViews += r.pageViews;
       prev.copies += r.copies;
-      prev.searches += r.searches;
     }
   }
 
@@ -267,7 +283,6 @@ function groupByIsoWeeks(dayRows: TotalsRow[]) {
         label,
         pageViews: v.pageViews,
         copies: v.copies,
-        searches: v.searches,
       } satisfies TotalsRow;
     });
 }
@@ -287,7 +302,6 @@ function groupByMonths(dayRows: TotalsRow[]) {
       monthStart: Date;
       pageViews: number;
       copies: number;
-      searches: number;
     }
   >();
 
@@ -304,12 +318,10 @@ function groupByMonths(dayRows: TotalsRow[]) {
         monthStart,
         pageViews: r.pageViews,
         copies: r.copies,
-        searches: r.searches,
       });
     } else {
       prev.pageViews += r.pageViews;
       prev.copies += r.copies;
-      prev.searches += r.searches;
     }
   }
 
@@ -320,7 +332,6 @@ function groupByMonths(dayRows: TotalsRow[]) {
       label: getMonthLabel(v.monthStart),
       pageViews: v.pageViews,
       copies: v.copies,
-      searches: v.searches,
     }));
 }
 
@@ -362,10 +373,159 @@ function parsePathLabelMap(raw: unknown): Record<string, string> {
   return out;
 }
 
+// Eldre dokumenter har feltene lagret med punktum i navnet ("pageViewsByPath.omeq") fordi
+// logUsage tidligere brukte setDoc med dotted nøkler. Nye dokumenter har nøstede kart.
+// Vi leser begge formene, slik at historikken ikke forsvinner.
+function collectDottedFields(data: Record<string, unknown>, prefix: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key.startsWith(prefix) && key.length > prefix.length) {
+      out[key.slice(prefix.length)] = value;
+    }
+  }
+  return out;
+}
+
+function readPathCounters(data: Record<string, unknown>): Record<string, number> {
+  const nested = parsePathCounterMap(data.pageViewsByPath);
+  const legacy = parsePathCounterMap(collectDottedFields(data, "pageViewsByPath."));
+  const out: Record<string, number> = { ...legacy };
+  for (const [key, count] of Object.entries(nested)) {
+    out[key] = (out[key] ?? 0) + count;
+  }
+  return out;
+}
+
+function readPathLabels(data: Record<string, unknown>): Record<string, string> {
+  return {
+    ...parsePathLabelMap(collectDottedFields(data, "pathLabels.")),
+    ...parsePathLabelMap(data.pathLabels),
+  };
+}
+
+// items.<funksjon>__<id> = { feature, label, view, copy } og actionCounts.<funksjon>.<handling>,
+// skrevet av logItem/logAction i shared/services/usage.ts.
+function parseItems(raw: unknown): { key: string; feature: string; label: string; views: number; copies: number }[] {
+  if (!raw || typeof raw !== "object") return [];
+  const out: { key: string; feature: string; label: string; views: number; copies: number }[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const v = value as Record<string, unknown>;
+    const feature = typeof v.feature === "string" ? v.feature : key.split("__")[0];
+    const label = typeof v.label === "string" && v.label.trim() ? v.label.trim() : key.split("__").slice(1).join("__") || key;
+    const views = asCount(v.view);
+    const copies = asCount(v.copy);
+    if (views || copies) out.push({ key, feature, label, views, copies });
+  }
+  return out;
+}
+
+function parseActionCounts(raw: unknown): ActionRow[] {
+  if (!raw || typeof raw !== "object") return [];
+  const out: ActionRow[] = [];
+  for (const [feature, actions] of Object.entries(raw as Record<string, unknown>)) {
+    if (!actions || typeof actions !== "object") continue;
+    for (const [action, value] of Object.entries(actions as Record<string, unknown>)) {
+      const count = asCount(value);
+      if (count) out.push({ feature, action, count });
+    }
+  }
+  return out;
+}
+
 function pathFromCounterKey(pathKey: string): string {
   if (!pathKey || pathKey === "root") return "/";
   const reconstructed = pathKey.replace(/__/g, "/").replace(/_/g, "-");
   return reconstructed.startsWith("/") ? reconstructed : `/${reconstructed}`;
+}
+
+function featureName(feature: string) {
+  return FEATURE_NAMES[feature] ?? feature;
+}
+
+// Farger for de to målene som går igjen i hele siden: sett på og kopiert.
+const VIEW_COLOR = "#338ced";
+const COPY_COLOR = "#e76624";
+function Meter({ value, max, color }: { value: number; max: number; color: string }) {
+  const pct = max > 0 ? Math.max(value > 0 ? 2 : 0, Math.round((value / max) * 100)) : 0;
+  return (
+    <Box sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: "action.hover" }}>
+      <Box sx={{ width: `${pct}%`, height: 8, borderRadius: 4, bgcolor: color }} />
+    </Box>
+  );
+}
+
+function CountText({ children, minWidth = 44 }: { children: React.ReactNode; minWidth?: number }) {
+  return (
+    <Typography
+      component="strong"
+      sx={{ minWidth, textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}
+    >
+      {children}
+    </Typography>
+  );
+}
+
+function ListRow({ columns, children }: { columns: string; children: React.ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: columns,
+        columnGap: 2,
+        alignItems: "center",
+        py: 1.1,
+        borderTop: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
+function SeriesLegend({ items }: { items: { label: string; color: string }[] }) {
+  return (
+    <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap" }}>
+      {items.map((i) => (
+        <Stack key={i.label} direction="row" spacing={0.875} alignItems="center">
+          <Box sx={{ width: 10, height: 10, borderRadius: "2px", bgcolor: i.color }} />
+          <Typography variant="body2" color="text.secondary">
+            {i.label}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function StatSection({
+  title,
+  subtitle,
+  action,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Box component="section" sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-end" sx={{ flexWrap: "wrap", gap: 1.5 }}>
+        <Box>
+          <Typography variant="h5" component="h2" sx={{ fontWeight: 600 }}>
+            {title}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            {subtitle}
+          </Typography>
+        </Box>
+        {action}
+      </Stack>
+      {children}
+    </Box>
+  );
 }
 
 export default function StatistikkPage() {
@@ -378,10 +538,7 @@ export default function StatistikkPage() {
 
   const [rows, setRows] = React.useState<TotalsRow[]>([]);
   const [pathRows, setPathRows] = React.useState<PathUsageRow[]>([]);
-  const [topStandardtekster, setTopStandardtekster] = React.useState<
-    { title: string; opens: number }[]
-  >([]);
-  const [topDialogOpen, setTopDialogOpen] = React.useState(false);
+  const [detail, setDetail] = React.useState<DetailStats>(EMPTY_DETAIL);
   const [aggregatedUsers, setAggregatedUsers] = React.useState<UserAggRow[]>([]);
   const [periodTotals, setPeriodTotals] = React.useState<PeriodTotals>(EMPTY_PERIOD_TOTALS);
 
@@ -389,11 +546,6 @@ export default function StatistikkPage() {
   const [loadingUsers, setLoadingUsers] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const [userTopDialogOpen, setUserTopDialogOpen] = React.useState(false);
-  const [userTopDialogTitle, setUserTopDialogTitle] = React.useState<string>("");
-  const [userTopLoading, setUserTopLoading] = React.useState(false);
-  const [userTopError, setUserTopError] = React.useState<string | null>(null);
-  const [userTopItems, setUserTopItems] = React.useState<{ title: string; opens: number }[]>([]);
 
   const numberFormatter = React.useMemo(() => new Intl.NumberFormat("nb-NO"), []);
 
@@ -439,75 +591,6 @@ export default function StatistikkPage() {
     };
   }, [from, to]);
 
-  const getUserTopDateKeys = React.useCallback(() => {
-    const range = getSelectedRange();
-    if (!range) return [] as string[];
-    return range.dateKeys;
-  }, [getSelectedRange]);
-
-  const openUserTopDialog = React.useCallback(
-    async (uid: string, label: string) => {
-      setUserTopDialogTitle(label);
-      setUserTopItems([]);
-      setUserTopError(null);
-      setUserTopDialogOpen(true);
-
-      const dateKeys = getUserTopDateKeys();
-      if (dateKeys.length === 0) {
-        setUserTopError("Ingen gyldig periode valgt.");
-        return;
-      }
-
-      setUserTopLoading(true);
-      try {
-        const opensById = new Map<string, number>();
-
-        await Promise.all(
-          dateKeys.map(async (dateKey) => {
-            const ref = collection(db, "usage_daily", dateKey, "users", uid, "standardtekster");
-            const snap = await getDocs(ref);
-            snap.forEach((d) => {
-              const data = d.data() as Record<string, unknown>;
-              const opens = asCount(data.opens);
-              if (!opens) return;
-              opensById.set(d.id, (opensById.get(d.id) ?? 0) + opens);
-            });
-          })
-        );
-
-        const topEntries = [...opensById.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 5);
-
-        const items = await Promise.all(
-          topEntries.map(async ([id, opens]) => {
-            try {
-              const ref = doc(db, "Standardtekster", id);
-              const s = await getDoc(ref);
-              const data = s.exists() ? (s.data() as Record<string, unknown>) : null;
-              const title = typeof data?.title === "string" ? data.title.trim() : "";
-              return { title: title || id, opens };
-            } catch {
-              return { title: id, opens };
-            }
-          })
-        );
-
-        setUserTopItems(items);
-      } catch (e: unknown) {
-        const message =
-          typeof e === "object" && e && "message" in e && typeof e.message === "string"
-            ? e.message
-            : "Kunne ikke hente topp 5.";
-        setUserTopError(message);
-        setUserTopItems([]);
-      } finally {
-        setUserTopLoading(false);
-      }
-    },
-    [getUserTopDateKeys]
-  );
-
   const fetchStats = React.useCallback(async () => {
     setLoadingTotals(true);
     setLoadingUsers(true);
@@ -517,15 +600,9 @@ export default function StatistikkPage() {
       if (!from || !to) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setLoadingTotals(false);
         setLoadingUsers(false);
         return;
@@ -537,15 +614,9 @@ export default function StatistikkPage() {
       if (!isValidDate(fromDate) || !isValidDate(toDate)) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setError("Ugyldig datoformat. Bruk dato-velgeren (yyyy-mm-dd).");
         setLoadingTotals(false);
         setLoadingUsers(false);
@@ -555,15 +626,9 @@ export default function StatistikkPage() {
       if (fromDate > toDate) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
-        setTopDialogOpen(false);
-        setUserTopDialogOpen(false);
-        setUserTopItems([]);
-        setUserTopError(null);
-        setUserTopLoading(false);
-        setUserTopDialogTitle("");
         setError("Fra-dato kan ikke være etter til-dato.");
         setLoadingTotals(false);
         setLoadingUsers(false);
@@ -574,8 +639,8 @@ export default function StatistikkPage() {
       if (!range) {
         setRows([]);
         setPathRows([]);
+        setDetail(EMPTY_DETAIL);
         setAggregatedUsers([]);
-        setTopStandardtekster([]);
         setPeriodTotals(EMPTY_PERIOD_TOTALS);
         setError("Ingen gyldig periode valgt.");
         setLoadingTotals(false);
@@ -585,43 +650,29 @@ export default function StatistikkPage() {
 
       const { dateKeys } = range;
 
-      const ownerSnap = await getDocs(collection(db, "owners"));
-      const ownerUids = new Set<string>(ownerSnap.docs.map((d) => d.id));
+      // Kun dev: med fake admin finnes det ingen Firebase-bruker, så vi bruker mock-data.
+      const useMock = DEV_ADMIN && !auth.currentUser;
 
-      const standardtekstOpensById = new Map<string, number>();
+      const ownerUids = new Set<string>();
+      if (!useMock) {
+        const ownerSnap = await getDocs(collection(db, "owners"));
+        ownerSnap.forEach((d) => ownerUids.add(d.id));
+      }
 
-      await Promise.all(
-        dateKeys.map(async (dateKey) => {
-          const stRef = collection(db, "usage_daily", dateKey, "standardtekster");
-          const snap = await getDocs(stRef);
-          snap.forEach((d) => {
-            const data = d.data() as Record<string, unknown>;
-            const opens = asCount(data.opens);
-            if (!opens) return;
-            standardtekstOpensById.set(d.id, (standardtekstOpensById.get(d.id) ?? 0) + opens);
-          });
-        })
-      );
-
-      const topEntries = [...standardtekstOpensById.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10);
-
-      const topItems = await Promise.all(
-        topEntries.map(async ([id, opens]) => {
-          try {
-            const ref = doc(db, "Standardtekster", id);
-            const s = await getDoc(ref);
-            const data = s.exists() ? (s.data() as Record<string, unknown>) : null;
-            const title = typeof data?.title === "string" ? data.title.trim() : "";
-            return { title: title || id, opens };
-          } catch {
-            return { title: id, opens };
-          }
-        })
-      );
-
-      setTopStandardtekster(topItems);
+      // Hver dag leses én gang og deles mellom totalene og brukertabellen.
+      const dayUsersCache = new Map<string, Promise<{ id: string; data: Record<string, unknown> }[]>>();
+      const loadDayUsers = (dateKey: string) => {
+        let cached = dayUsersCache.get(dateKey);
+        if (!cached) {
+          cached = useMock
+            ? Promise.resolve(buildMockUsageDay(dateKey))
+            : getDocs(collection(db, "usage_daily", dateKey, "users")).then((snap) =>
+                snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+              );
+          dayUsersCache.set(dateKey, cached);
+        }
+        return cached;
+      };
 
       const userDateKeys = dateKeys;
       const dayTotals = new Map<string, TotalsRow>();
@@ -631,11 +682,13 @@ export default function StatistikkPage() {
       const periodAccumulator: PeriodTotals = {
         pageViews: 0,
         copies: 0,
-        searches: 0,
-        standardtekstOpens: 0,
         activeUsers: 0,
         sessions: 0,
       };
+
+      const itemAgg = new Map<string, ItemRow & { userSet: Set<string>; copyUserSet: Set<string> }>();
+      const actionAgg = new Map<string, ActionRow>();
+      const copiesByPath = new Map<string, number>();
 
       const pageViewsByPath = new Map<string, number>();
       const uniqueUsersByPath = new Map<string, Set<string>>();
@@ -643,46 +696,61 @@ export default function StatistikkPage() {
 
       await Promise.all(
         dateKeys.map(async (dateKey) => {
-          const usersRef = collection(db, "usage_daily", dateKey, "users");
-          const snap = await getDocs(usersRef);
+          const dayUsers = await loadDayUsers(dateKey);
 
           const dayRow: TotalsRow = {
             key: dateKey,
             label: formatDashDateKey(dateKey),
             pageViews: 0,
             copies: 0,
-            searches: 0,
           };
 
-          snap.forEach((d) => {
+          dayUsers.forEach((d) => {
             const uid = d.id;
             if (ownerUids.has(uid)) return;
 
-            const data = d.data() as Record<string, unknown>;
+            const data = d.data;
             const pageViews = asCount(data.pageViews);
             const copies = asCount(data.copies);
-            const searches = asCount(data.searches);
-            const standardtekstOpens = asCount(data.standardtekstOpens);
             const sessions = asCount(data.sessions);
 
             dayRow.pageViews += pageViews;
             dayRow.copies += copies;
-            dayRow.searches += searches;
 
             periodAccumulator.pageViews += pageViews;
             periodAccumulator.copies += copies;
-            periodAccumulator.searches += searches;
-            periodAccumulator.standardtekstOpens += standardtekstOpens;
             periodAccumulator.sessions += sessions;
             activeUsers.add(uid);
 
-            const pathMap = parsePathCounterMap(data.pageViewsByPath);
-            const pathLabels = parsePathLabelMap(data.pathLabels);
+            const pathMap = readPathCounters(data);
+            const pathLabels = readPathLabels(data);
             for (const [pathKey, count] of Object.entries(pathMap)) {
               pageViewsByPath.set(pathKey, (pageViewsByPath.get(pathKey) ?? 0) + count);
               const usersForPath = uniqueUsersByPath.get(pathKey) ?? new Set<string>();
               usersForPath.add(uid);
               uniqueUsersByPath.set(pathKey, usersForPath);
+              if (pathLabels[pathKey]) pathLabelsByKey.set(pathKey, pathLabels[pathKey]);
+            }
+
+            for (const it of parseItems(data.items)) {
+              const prev = itemAgg.get(it.key) ?? { ...it, views: 0, copies: 0, users: 0, copyUsers: 0, userSet: new Set<string>(), copyUserSet: new Set<string>() };
+              prev.views += it.views;
+              prev.copies += it.copies;
+              if (it.views > 0) prev.userSet.add(uid);
+              if (it.copies > 0) prev.copyUserSet.add(uid);
+              if (it.label) prev.label = it.label;
+              itemAgg.set(it.key, prev);
+            }
+
+            for (const a of parseActionCounts(data.actionCounts)) {
+              const key = `${a.feature}:${a.action}`;
+              const prev = actionAgg.get(key) ?? { ...a, count: 0 };
+              prev.count += a.count;
+              actionAgg.set(key, prev);
+            }
+
+            for (const [pathKey, count] of Object.entries(parsePathCounterMap(data.copiesByPath))) {
+              copiesByPath.set(pathKey, (copiesByPath.get(pathKey) ?? 0) + count);
               if (pathLabels[pathKey]) pathLabelsByKey.set(pathKey, pathLabels[pathKey]);
             }
 
@@ -695,27 +763,22 @@ export default function StatistikkPage() {
 
       await Promise.all(
         userDateKeys.map(async (dateKey) => {
-          const usersRef = collection(db, "usage_daily", dateKey, "users");
-          const snap = await getDocs(usersRef);
+          const dayUsers = await loadDayUsers(dateKey);
 
-          snap.forEach((d) => {
+          dayUsers.forEach((d) => {
             const uid = d.id;
             if (ownerUids.has(uid)) return;
 
-            const data = d.data() as Record<string, unknown>;
+            const data = d.data;
 
             const prev = userAgg.get(uid) ?? {
               uid,
               pageViews: 0,
-              standardtekstOpens: 0,
               copies: 0,
-              searches: 0,
             };
 
             prev.pageViews += asCount(data.pageViews);
-            prev.standardtekstOpens += asCount(data.standardtekstOpens);
             prev.copies += asCount(data.copies);
-            prev.searches += asCount(data.searches);
 
             const updatedAt = data.updatedAt;
             const firstName = typeof data.firstName === "string" ? data.firstName.trim() : "";
@@ -740,16 +803,10 @@ export default function StatistikkPage() {
             ) {
               prev.updatedAt = currentTs;
               if (typeof data.lastPage === "string") prev.lastPage = data.lastPage;
-              if (typeof data.lastStandardtekstId === "string") {
-                prev.lastStandardtekstId = data.lastStandardtekstId;
-              }
               if (firstName) prev.firstName = firstName;
               if (email) prev.email = email;
             } else {
               if (!prev.lastPage && typeof data.lastPage === "string") prev.lastPage = data.lastPage;
-              if (!prev.lastStandardtekstId && typeof data.lastStandardtekstId === "string") {
-                prev.lastStandardtekstId = data.lastStandardtekstId;
-              }
               if (!prev.firstName && firstName) prev.firstName = firstName;
               if (!prev.email && email) prev.email = email;
             }
@@ -763,7 +820,7 @@ export default function StatistikkPage() {
       const existingDayRows = dateKeys
         .map((key) => dayTotals.get(key))
         .filter((r): r is TotalsRow => Boolean(r))
-        .filter((r) => r.pageViews !== 0 || r.copies !== 0 || r.searches !== 0);
+        .filter((r) => r.pageViews !== 0 || r.copies !== 0);
 
       const viewRows =
         viewMode === "week"
@@ -774,15 +831,8 @@ export default function StatistikkPage() {
       setRows(viewRows);
 
       const users = [...userAgg.values()]
-        .filter((u) => u.pageViews || u.standardtekstOpens || u.copies || u.searches)
-        .sort(
-          (a, b) =>
-            b.pageViews +
-            b.standardtekstOpens +
-            b.copies +
-            b.searches -
-            (a.pageViews + a.standardtekstOpens + a.copies + a.searches)
-        );
+        .filter((u) => u.pageViews || u.copies)
+        .sort((a, b) => b.pageViews + b.copies - (a.pageViews + a.copies));
 
       setAggregatedUsers(users);
 
@@ -806,6 +856,14 @@ export default function StatistikkPage() {
 
       setPathRows(pathUsageRows);
 
+      setDetail({
+        items: [...itemAgg.values()].map(({ userSet, copyUserSet, ...row }) => ({ ...row, users: userSet.size, copyUsers: copyUserSet.size })),
+        actions: [...actionAgg.values()].sort((a, b) => b.count - a.count),
+        copyPages: [...copiesByPath.entries()]
+          .map(([pathKey, count]) => ({ path: pathLabelsByKey.get(pathKey) ?? pathFromCounterKey(pathKey), count }))
+          .sort((a, b) => b.count - a.count),
+      });
+
       return;
     } catch (e: unknown) {
       const message =
@@ -815,15 +873,9 @@ export default function StatistikkPage() {
       setError(message);
       setRows([]);
       setPathRows([]);
+      setDetail(EMPTY_DETAIL);
       setAggregatedUsers([]);
-      setTopStandardtekster([]);
       setPeriodTotals(EMPTY_PERIOD_TOTALS);
-      setTopDialogOpen(false);
-      setUserTopDialogOpen(false);
-      setUserTopItems([]);
-      setUserTopError(null);
-      setUserTopLoading(false);
-      setUserTopDialogTitle("");
       setLoadingTotals(false);
       setLoadingUsers(false);
     } finally {
@@ -836,492 +888,419 @@ export default function StatistikkPage() {
     fetchStats();
   }, [fetchStats]);
 
-  const tableTotals = React.useMemo(() => {
-    return rows.reduce(
-      (acc, r) => {
-        acc.pageViews += r.pageViews;
-        acc.copies += r.copies;
-        acc.searches += r.searches;
-        return acc;
-      },
-      { pageViews: 0, copies: 0, searches: 0 }
-    );
-  }, [rows]);
+  // Sett på og kopiert i samme liste, sortert på summen av de to.
+  const rankedItems = React.useMemo(
+    () =>
+      detail.items
+        .filter((i) => i.views + i.copies > 0)
+        .sort((a, b) => b.views + b.copies - (a.views + a.copies))
+        .slice(0, 10),
+    [detail.items]
+  );
+
+  const otherActions = React.useMemo(
+    () => detail.actions.filter((a) => a.action !== "view" && a.action !== "copy"),
+    [detail.actions]
+  );
+
+  // Sidevisninger og kopieringer per side i samme liste (samme side-sti i begge datasettene).
+  const pageRows = React.useMemo(() => {
+    const copiesByPath = new Map(detail.copyPages.map((c) => [c.path, c.count]));
+    const known = new Set(pathRows.map((r) => r.path));
+    const fromViews = pathRows.map((r) => ({
+      key: r.pathKey,
+      path: r.path,
+      views: r.views,
+      users: r.uniqueUsers,
+      copies: copiesByPath.get(r.path) ?? 0,
+    }));
+    const copyOnly = detail.copyPages
+      .filter((c) => !known.has(c.path))
+      .map((c) => ({ key: c.path, path: c.path, views: 0, users: 0, copies: c.count }));
+    return [...fromViews, ...copyOnly]
+      .sort((a, b) => b.views + b.copies - (a.views + a.copies))
+      .slice(0, 8);
+  }, [pathRows, detail.copyPages]);
 
   const visibleUsers = React.useMemo(() => {
     return showAllUsers ? aggregatedUsers : aggregatedUsers.slice(0, 5);
   }, [showAllUsers, aggregatedUsers]);
 
-  const kpiCards = [
-    {
-      title: "Aktive brukere",
-      description: "Unike brukere i valgt periode",
-      value: numberFormatter.format(periodTotals.activeUsers),
-    },
-    {
-      title: "Sesjoner",
-      description: "Antall brukerøkter (30 min inaktivitet = ny økt)",
-      value: numberFormatter.format(periodTotals.sessions),
-    },
-    {
-      title: "Sidevisninger",
-      description: "Totalt antall sidevisninger",
-      value: numberFormatter.format(periodTotals.pageViews),
-    },
-    {
-      title: "Kopieringer",
-      description: "Tekst kopiert fra appen",
-      value: numberFormatter.format(periodTotals.copies),
-    },
-  ];
-
   const isLoading = loadingTotals || loadingUsers;
   const parsedFrom = parseDateKey(from);
   const parsedTo = parseDateKey(to);
   const hasValidHeaderRange = isValidDate(parsedFrom) && isValidDate(parsedTo);
-  const periodRangeLabel = hasValidHeaderRange
-    ? `${formatNorDate(parsedFrom)}–${formatNorDate(parsedTo)}`
-    : "Ugyldig periode";
   const canNavigateForward = hasValidHeaderRange && parsedTo < atStartOfDay(new Date());
 
+  const { pageViews, copies, activeUsers, sessions } = periodTotals;
+  const copiesPer100 = pageViews > 0 ? (copies / pageViews) * 100 : 0;
+  const nf = numberFormatter;
+  const periodName = viewMode === "week" ? "uke" : viewMode === "month" ? "måned" : "dag";
+  const maxRowValue = Math.max(1, ...rows.map((r) => Math.max(r.pageViews, r.copies)));
+  const maxItemValue = Math.max(1, ...rankedItems.map((i) => Math.max(i.views, i.copies)));
+  const maxPageValue = Math.max(1, ...pageRows.map((r) => Math.max(r.views, r.copies)));
+  const maxUserViews = Math.max(1, ...visibleUsers.map((u) => u.pageViews));
+
+  const viewCopyLegend = [
+    { label: "Sett på", color: VIEW_COLOR },
+    { label: "Kopiert", color: COPY_COLOR },
+  ];
+
+  // Hver dag, uke eller måned som egen rad. Med bare én rad ville den gjentatt hovedtallene.
+  const showActivity = rows.length > 1;
+
   return (
-    <Box sx={{ height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-      <Box
-        sx={{
-          width: "100%",
-          flex: "1 1 auto",
-          display: "flex",
-          overflow: "hidden",
-          maxWidth: PAGE_MAX_WIDTH,
-          mx: "auto",
-          px: PAGE_GUTTER_X,
-          py: PAGE_GUTTER_Y,
-        }}
-      >
-        <Paper
-          sx={{
-            width: "100%",
-            p: { xs: 2, sm: 3 },
-            borderRadius: 3,
-            flex: "1 1 auto",
-            minHeight: 0,
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-          }}
+    <Box sx={pageFrameSx}>
+      {isLoading && <LinearProgress sx={{ mb: 2, borderRadius: 999 }} />}
+
+      <Box sx={{ maxWidth: 1240, mx: "auto", display: "flex", flexDirection: "column", gap: 4, pb: 2 }}>
+        <Stack
+          direction="row"
+          alignItems="flex-end"
+          justifyContent="space-between"
+          sx={{ flexWrap: "wrap", columnGap: 3, rowGap: 1, borderBottom: "1px solid", borderColor: "divider" }}
         >
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            alignItems={{ xs: "flex-start", md: "center" }}
-            justifyContent="space-between"
-            spacing={1}
-            sx={{ mb: 2 }}
-          >
-            <Box>
-              <Typography variant="h2" gutterBottom={false}>
-                Statistikk
-              </Typography>
-              <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-                Innsikt i bruk, verdi og hvilke sider som faktisk blir brukt
-              </Typography>
-            </Box>
-          </Stack>
-
-          {isLoading && <LinearProgress sx={{ mb: 2, borderRadius: 999 }} />}
-
-          <Box sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
-            <Paper
-              variant="outlined"
+          <Stack direction="row" alignItems="flex-end" spacing={4} sx={{ flexWrap: "wrap", rowGap: 1 }}>
+            <Typography
+              component="h1"
               sx={{
-                p: 1.5,
-                mb: 2,
-                borderRadius: 2,
-                position: "sticky",
-                top: 0,
-                zIndex: 5,
-                backgroundColor: "background.paper",
+                pb: 1.5,
+                fontSize: 12,
+                fontWeight: 600,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+                color: "primary.main",
               }}
             >
-              <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} alignItems="stretch">
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ flex: 1 }}>
-                  <TextField
-                    label="Fra"
-                    type="date"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                    InputLabelProps={{ shrink: true }}
-                    sx={{ minWidth: 170 }}
-                  />
-                  <TextField
-                    label="Til"
-                    type="date"
-                    value={to}
-                    onChange={(e) => setTo(e.target.value)}
-                    InputLabelProps={{ shrink: true }}
-                    sx={{ minWidth: 170 }}
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-                  <Button
-                    variant="contained"
-                    onClick={fetchStats}
-                    disabled={isLoading}
-                    sx={{ minWidth: 130 }}
-                  >
-                    Oppdater
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    onClick={() => setTopDialogOpen(true)}
-                    disabled={isLoading || topStandardtekster.length === 0}
-                    sx={{ minWidth: 200 }}
-                  >
-                    Topp standardtekster
-                  </Button>
-                </Stack>
-              </Stack>
-
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1.5 }}>
-                <ToggleButtonGroup
-                  size="small"
-                  exclusive
-                  value={viewMode}
-                  onChange={(_, next) => {
-                    if (!next) return;
-                    setViewMode(next);
-                    applyPresetRangeForMode(next);
-                  }}
-                >
-                  <ToggleButton value="day">Dag</ToggleButton>
-                  <ToggleButton value="week">Uke</ToggleButton>
-                  <ToggleButton value="month">Måned</ToggleButton>
-                </ToggleButtonGroup>
-
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  spacing={0.5}
-                  sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, px: 0.5 }}
-                >
-                  <IconButton
-                    aria-label="Forrige periode"
-                    size="small"
-                    onClick={() => navigatePeriod(-1)}
-                    disabled={isLoading}
-                  >
-                    <ChevronLeftRoundedIcon fontSize="small" />
-                  </IconButton>
-                  <Typography variant="body2" sx={{ minWidth: 170, textAlign: "center", px: 0.5 }}>
-                    {periodRangeLabel}
-                  </Typography>
-                  <IconButton
-                    aria-label="Neste periode"
-                    size="small"
-                    onClick={() => navigatePeriod(1)}
-                    disabled={isLoading || !canNavigateForward}
-                  >
-                    <ChevronRightRoundedIcon fontSize="small" />
-                  </IconButton>
-                </Stack>
-              </Stack>
-            </Paper>
-
-            {error && (
-              <Typography color="error" sx={{ mb: 2 }}>
-                {error}
-              </Typography>
-            )}
-
-            {!error && (
-              <>
+              Statistikk
+            </Typography>
+            <Stack direction="row" spacing={3} role="group" aria-label="Periode">
+              {(
+                [
+                  ["day", "Dag"],
+                  ["week", "Uke"],
+                  ["month", "Måned"],
+                ] as const
+              ).map(([mode, label]) => (
                 <Box
+                  key={mode}
+                  component="button"
+                  type="button"
+                  aria-pressed={viewMode === mode}
+                  onClick={() => {
+                    setViewMode(mode);
+                    applyPresetRangeForMode(mode);
+                  }}
                   sx={{
-                    display: "grid",
-                    gridTemplateColumns: {
-                      xs: "1fr",
-                      sm: "repeat(2, minmax(0, 1fr))",
-                      lg: "repeat(4, minmax(0, 1fr))",
-                    },
-                    gap: 1.5,
-                    mb: 1.5,
+                    border: 0,
+                    background: "none",
+                    cursor: "pointer",
+                    font: "inherit",
+                    fontWeight: 600,
+                    px: 0.25,
+                    pb: 1.25,
+                    mb: "-1px",
+                    color: viewMode === mode ? "text.primary" : "text.secondary",
+                    borderBottom: "2px solid",
+                    borderColor: viewMode === mode ? "primary.main" : "transparent",
+                    "&:hover": { color: "text.primary" },
                   }}
                 >
-                  {kpiCards.map((card) => (
-                    <Paper
-                      key={card.title}
-                      variant="outlined"
-                      sx={{
-                        p: 1.75,
-                        borderRadius: 2,
-                      }}
-                    >
-                      <Typography
-                        variant="overline"
-                        color="text.secondary"
-                        sx={{ display: "block", lineHeight: 1.3 }}
-                      >
-                        {card.title}
-                      </Typography>
-                      <Typography
-                        variant="h5"
-                        sx={{ lineHeight: 1.15, fontWeight: 800, mt: 0.25 }}
-                      >
-                        {card.value}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
-                        {card.description}
-                      </Typography>
-                    </Paper>
-                  ))}
+                  {label}
                 </Box>
-              </>
-            )}
+              ))}
+            </Stack>
+          </Stack>
+
+          {/* Kalenderknappen viser perioden, så det er ingen egen datotekst ved siden av. */}
+          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ pb: 1, flexWrap: "wrap", rowGap: 1 }}>
+            <IconButton
+              aria-label="Forrige periode"
+              size="small"
+              onClick={() => navigatePeriod(-1)}
+              disabled={isLoading}
+            >
+              <ChevronLeftRoundedIcon fontSize="small" />
+            </IconButton>
+            <PeriodPicker
+              from={from}
+              to={to}
+              disabled={isLoading}
+              onChange={(nextFrom, nextTo) => {
+                setFrom(nextFrom);
+                setTo(nextTo);
+              }}
+            />
+            <IconButton
+              aria-label="Neste periode"
+              size="small"
+              onClick={() => navigatePeriod(1)}
+              disabled={isLoading || !canNavigateForward}
+            >
+              <ChevronRightRoundedIcon fontSize="small" />
+            </IconButton>
+            <Button variant="outlined" onClick={fetchStats} disabled={isLoading} sx={{ ml: 1 }}>
+              Oppdater
+            </Button>
+          </Stack>
+        </Stack>
+
+        {error && <Typography color="error">{error}</Typography>}
+
+        {!error && (
+          <>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1fr) minmax(0, 1.2fr)" },
+                columnGap: 5,
+                rowGap: 3,
+                alignItems: "end",
+              }}
+            >
+              <Stack direction="row" alignItems="baseline" sx={{ flexWrap: "wrap", columnGap: 2, rowGap: 0.5 }}>
+                <Typography
+                  component="div"
+                  sx={{ fontSize: { xs: 48, sm: 64 }, fontWeight: 700, lineHeight: 1, letterSpacing: "-0.035em" }}
+                >
+                  {nf.format(pageViews)}
+                </Typography>
+                <Typography sx={{ fontSize: 18, fontWeight: 500, color: "text.secondary" }}>
+                  sidevisninger
+                </Typography>
+              </Stack>
+
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+                <Box sx={{ pr: 2 }}>
+                  <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
+                    Kopieringer
+                  </Typography>
+                  <Typography sx={{ mt: 0.5, fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                    {nf.format(copies)}
+                  </Typography>
+                </Box>
+                <Box sx={{ px: 2, borderLeft: "1px solid", borderColor: "divider" }}>
+                  <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
+                    Per 100 visninger
+                  </Typography>
+                  <Typography sx={{ mt: 0.5, fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                    {copiesPer100.toLocaleString("nb-NO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  </Typography>
+                </Box>
+                <Box sx={{ pl: 2, borderLeft: "1px solid", borderColor: "divider" }}>
+                  <Typography variant="overline" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
+                    Aktive brukere
+                  </Typography>
+                  <Typography sx={{ mt: 0.5, fontSize: 28, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                    {nf.format(activeUsers)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {nf.format(sessions)} {sessions === 1 ? "økt" : "økter"}
+                  </Typography>
+                </Box>
+              </Box>
+            </Box>
 
             <Box
               sx={{
-                mt: 1,
                 display: "grid",
-                gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
-                gap: 2,
+                gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))" },
+                columnGap: 5,
+                rowGap: 5,
                 alignItems: "start",
               }}
             >
-              <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
-                <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
-                  <Typography variant="h6">
-                    Aktivitet per {viewMode === "week" ? "uke" : viewMode === "month" ? "måned" : "dag"}
-                  </Typography>
-                </Box>
-                <TableContainer>
-                  <Table size="small" aria-label="statistikk" stickyHeader>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>
-                          {viewMode === "week" ? "Uke" : viewMode === "month" ? "Måned" : "Dato"}
-                        </TableCell>
-                        <TableCell align="center">Sidevisninger</TableCell>
-                        <TableCell align="center">Tekst kopiert</TableCell>
-                        <TableCell align="center">Tekst søkt</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {rows.map((r) => (
-                        <TableRow key={r.key} hover>
-                          <TableCell>{r.label}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.pageViews)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.copies)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.searches)}</TableCell>
-                        </TableRow>
-                      ))}
-
-                      {rows.length > 0 && (
-                        <TableRow
-                          sx={(theme) => ({
-                            backgroundColor:
-                              theme.palette.mode === "dark"
-                                ? "rgba(165, 177, 198, 0.09)"
-                                : "rgba(0,0,0,0.03)",
-                            "& td": {
-                              fontWeight: 700,
-                              borderTop:
-                                theme.palette.mode === "dark"
-                                  ? "2px solid rgba(165, 177, 198, 0.24)"
-                                  : "2px solid rgba(0,0,0,0.12)",
-                            },
-                          })}
-                        >
-                          <TableCell>Sum</TableCell>
-                          <TableCell align="center">{numberFormatter.format(tableTotals.pageViews)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(tableTotals.copies)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(tableTotals.searches)}</TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                {!loadingTotals && !error && rows.length === 0 && (
-                  <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
-                    Ingen data i valgt periode.
-                  </Typography>
-                )}
-              </Paper>
-
-              <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
-                <Box sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}>
-                  <Typography variant="h6">Mest brukte side-paths</Typography>
-                </Box>
-                <TableContainer>
-                  <Table size="small" aria-label="mest brukte paths" stickyHeader>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Path</TableCell>
-                        <TableCell align="center">Sidevisninger</TableCell>
-                        <TableCell align="center">Unike brukere</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {pathRows.map((r) => (
-                        <TableRow key={r.pathKey} hover>
-                          <TableCell sx={{ fontFamily: "monospace", fontSize: 13 }}>{r.path}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.views)}</TableCell>
-                          <TableCell align="center">{numberFormatter.format(r.uniqueUsers)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                {!loadingTotals && !error && pathRows.length === 0 && (
-                  <Typography color="text.secondary" sx={{ px: 2, py: 1.5 }}>
-                    Ingen path-data i valgt periode.
-                  </Typography>
-                )}
-              </Paper>
-            </Box>
-
-            <Divider sx={{ my: 3 }} />
-
-            <Box sx={{ mt: 0.5, flex: "1 1 auto", overflow: "hidden", display: "flex", flexDirection: "column" }}>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: { xs: "flex-start", md: "center" },
-                  justifyContent: "space-between",
-                  mb: 1,
-                  gap: 1,
-                  flexDirection: { xs: "column", md: "row" },
-                }}
+              <StatSection
+                title="Hva ser de på og kopierer"
+                subtitle="Produkter, råd, faner og interaksjoner"
+                action={<SeriesLegend items={viewCopyLegend} />}
               >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-                  <Typography variant="h6" sx={{ mr: 1 }}>
-                    Brukeratferd
-                  </Typography>
-                  <Chip
-                    size="small"
-                    label={`Visning: ${viewMode === "week" ? "Uke" : viewMode === "month" ? "Måned" : "Dag"}`}
-                    sx={{ fontWeight: 600 }}
-                  />
-                </Box>
-
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: { xs: "100%", md: "auto" } }}>
-                  <Typography>
-                    {showAllUsers ? "Per bruker (alle)" : "Per bruker (topp 5)"}
-                  </Typography>
-                  <FormControlLabel
-                    sx={{ ml: 1 }}
-                    control={
-                      <Switch
-                        size="small"
-                        checked={showAllUsers}
-                        onChange={(e) => setShowAllUsers(e.target.checked)}
-                      />
-                    }
-                    label={showAllUsers ? "Alle" : "Topp 5"}
-                  />
-                </Box>
-              </Box>
-
-              <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, flex: "1 1 auto" }}>
-                <Table size="small" aria-label="statistikk per bruker" stickyHeader>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Bruker</TableCell>
-                      <TableCell align="center">Sidevisninger</TableCell>
-                      <TableCell align="center">Standardtekst åpnet</TableCell>
-                      <TableCell align="center">Tekst kopiert</TableCell>
-                      <TableCell align="center">Tekst søkt</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: "nowrap", width: 72 }}></TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {visibleUsers.map((u) => (
-                      <TableRow key={u.uid} hover>
-                        <TableCell>{u.displayName}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.pageViews)}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.standardtekstOpens)}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.copies)}</TableCell>
-                        <TableCell align="center">{numberFormatter.format(u.searches)}</TableCell>
-                        <TableCell align="right" sx={{ whiteSpace: "nowrap", width: 72 }}>
-                          <Button
-                            size="small"
-                            variant="text"
-                            onClick={() => openUserTopDialog(u.uid, u.displayName || "Bruker")}
-                            sx={{ whiteSpace: "nowrap", minWidth: 0 }}
-                          >
-                            Topp 5
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-
-                    {!loadingUsers && !error && visibleUsers.length === 0 && (
-                      <TableRow>
-                        <TableCell colSpan={6}>
-                          <Typography color="text.secondary">
-                            Ingen brukerdata i valgt periode.
+                <Box>
+                  {rankedItems.map((i, n) => {
+                    const users = Math.max(i.users, i.copyUsers);
+                    return (
+                      <ListRow key={i.key} columns="20px minmax(130px, 1.6fr) 1.6fr 76px">
+                        <Typography color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                          {n + 1}
+                        </Typography>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography noWrap>{i.label}</Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {featureName(i.feature)}
                           </Typography>
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+                        </Box>
+                        <Stack spacing={0.75}>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={i.views} max={maxItemValue} color={VIEW_COLOR} />
+                            <CountText minWidth={34}>{nf.format(i.views)}</CountText>
+                          </Stack>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={i.copies} max={maxItemValue} color={COPY_COLOR} />
+                            <CountText minWidth={34}>{nf.format(i.copies)}</CountText>
+                          </Stack>
+                        </Stack>
+                        <Typography color="text.secondary" sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                          {nf.format(users)} {users === 1 ? "bruker" : "brukere"}
+                        </Typography>
+                      </ListRow>
+                    );
+                  })}
+                  {!loadingTotals && rankedItems.length === 0 && (
+                    <Typography color="text.secondary" sx={{ borderTop: "1px solid", borderColor: "divider", pt: 1.5 }}>
+                      Ingen data i valgt periode.
+                    </Typography>
+                  )}
+                </Box>
+                {otherActions.length > 0 && (
+                  <Typography variant="body2" color="text.secondary">
+                    Andre handlinger:{" "}
+                    {otherActions
+                      .map((a) => `${featureName(a.feature)}: ${ACTION_NAMES[a.action] ?? a.action} ${nf.format(a.count)}`)
+                      .join(" · ")}
+                  </Typography>
+                )}
+              </StatSection>
+
+              <StatSection
+                title="Hvilke sider brukes"
+                subtitle="Sidevisninger og kopieringer per side"
+                action={
+                  <SeriesLegend
+                    items={[
+                      { label: "Sidevisninger", color: VIEW_COLOR },
+                      { label: "Kopieringer", color: COPY_COLOR },
+                    ]}
+                  />
+                }
+              >
+                <Box>
+                  {pageRows.map((r) => (
+                    <ListRow key={r.key} columns="minmax(124px, 0.9fr) 2fr">
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontFamily: "monospace", fontSize: 13.5 }}>
+                          {r.path}
+                        </Typography>
+                        {r.users > 0 && (
+                          <Typography variant="caption" color="text.secondary">
+                            {nf.format(r.users)} {r.users === 1 ? "bruker" : "brukere"}
+                          </Typography>
+                        )}
+                      </Box>
+                      <Stack spacing={0.75}>
+                        <Stack direction="row" spacing={1.25} alignItems="center">
+                          <Meter value={r.views} max={maxPageValue} color={VIEW_COLOR} />
+                          <CountText>{nf.format(r.views)}</CountText>
+                        </Stack>
+                        <Stack direction="row" spacing={1.25} alignItems="center">
+                          <Meter value={r.copies} max={maxPageValue} color={COPY_COLOR} />
+                          <CountText>{nf.format(r.copies)}</CountText>
+                        </Stack>
+                      </Stack>
+                    </ListRow>
+                  ))}
+                  {!loadingTotals && pageRows.length === 0 && (
+                    <Typography color="text.secondary" sx={{ borderTop: "1px solid", borderColor: "divider", pt: 1.5 }}>
+                      Ingen data i valgt periode.
+                    </Typography>
+                  )}
+                </Box>
+              </StatSection>
+
+              {showActivity && (
+                <StatSection
+                  title={`Aktivitet per ${periodName}`}
+                  subtitle="Sidevisninger og kopieringer"
+                  action={
+                    <SeriesLegend
+                      items={[
+                        { label: "Sidevisninger", color: VIEW_COLOR },
+                        { label: "Kopieringer", color: COPY_COLOR },
+                      ]}
+                    />
+                  }
+                >
+                  <Box>
+                    {rows.map((r) => (
+                      <ListRow key={r.key} columns="minmax(100px, 0.9fr) 2fr">
+                        <Typography>{r.label}</Typography>
+                        <Stack spacing={0.75}>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={r.pageViews} max={maxRowValue} color={VIEW_COLOR} />
+                            <CountText>{nf.format(r.pageViews)}</CountText>
+                          </Stack>
+                          <Stack direction="row" spacing={1.25} alignItems="center">
+                            <Meter value={r.copies} max={maxRowValue} color={COPY_COLOR} />
+                            <CountText>{nf.format(r.copies)}</CountText>
+                          </Stack>
+                        </Stack>
+                      </ListRow>
+                    ))}
+                  </Box>
+                </StatSection>
+              )}
+
+              <StatSection
+                title="Hvem bruker appen"
+                subtitle="Sidevisninger og kopieringer per bruker"
+                action={
+                  <Button size="small" variant="outlined" onClick={() => setShowAllUsers((v) => !v)}>
+                    {showAllUsers ? "Vis topp 5" : "Vis alle"}
+                  </Button>
+                }
+              >
+                <Box>
+                  {visibleUsers.map((u) => (
+                    <ListRow key={u.uid} columns="minmax(90px, 1fr) 2fr 100px">
+                      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+                        <Box
+                          aria-hidden
+                          sx={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: "50%",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            flex: "none",
+                            bgcolor: "action.selected",
+                            color: "primary.main",
+                          }}
+                        >
+                          {(u.displayName ?? "?").charAt(0).toUpperCase()}
+                        </Box>
+                        <Typography noWrap>{u.displayName}</Typography>
+                      </Stack>
+                      <Stack direction="row" spacing={1.25} alignItems="center">
+                        <Meter value={u.pageViews} max={maxUserViews} color={VIEW_COLOR} />
+                        <CountText minWidth={34}>{nf.format(u.pageViews)}</CountText>
+                      </Stack>
+                      <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end">
+                        <Box sx={{ width: 10, height: 10, borderRadius: "2px", bgcolor: COPY_COLOR }} />
+                        <Typography sx={{ fontVariantNumeric: "tabular-nums" }}>
+                          <strong>{nf.format(u.copies)}</strong>{" "}
+                          <Box component="span" sx={{ color: "text.secondary" }}>
+                            kopiert
+                          </Box>
+                        </Typography>
+                      </Stack>
+                    </ListRow>
+                  ))}
+                  {!loadingUsers && visibleUsers.length === 0 && (
+                    <Typography color="text.secondary" sx={{ borderTop: "1px solid", borderColor: "divider", pt: 1.5 }}>
+                      Ingen brukerdata i valgt periode.
+                    </Typography>
+                  )}
+                </Box>
+              </StatSection>
             </Box>
-          </Box>
+          </>
+        )}
 
-          <Dialog open={topDialogOpen} onClose={() => setTopDialogOpen(false)} fullWidth maxWidth="sm">
-            <DialogTitle>Topp 10 standardtekster</DialogTitle>
-            <DialogContent dividers>
-              {topStandardtekster.length === 0 ? (
-                <Typography color="text.secondary">Ingen data i valgt periode.</Typography>
-              ) : (
-                <List dense>
-                  {topStandardtekster.map((it, idx) => (
-                    <ListItem key={`${idx}-${it.title}`} disableGutters>
-                      <ListItemText primary={`${idx + 1}. ${it.title} (${numberFormatter.format(it.opens)})`} />
-                    </ListItem>
-                  ))}
-                </List>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setTopDialogOpen(false)}>Lukk</Button>
-            </DialogActions>
-          </Dialog>
-
-          <Dialog
-            open={userTopDialogOpen}
-            onClose={() => setUserTopDialogOpen(false)}
-            fullWidth
-            maxWidth="sm"
-          >
-            <DialogTitle>Topp 5 standardtekster – {userTopDialogTitle}</DialogTitle>
-            <DialogContent dividers>
-              {userTopLoading ? (
-                <Typography color="text.secondary">Laster…</Typography>
-              ) : userTopError ? (
-                <Typography color="error">{userTopError}</Typography>
-              ) : userTopItems.length === 0 ? (
-                <Typography color="text.secondary">Ingen data i valgt periode.</Typography>
-              ) : (
-                <List dense>
-                  {userTopItems.map((it, idx) => (
-                    <ListItem key={`${idx}-${it.title}`} disableGutters>
-                      <ListItemText primary={`${idx + 1}. ${it.title} (${numberFormatter.format(it.opens)})`} />
-                    </ListItem>
-                  ))}
-                </List>
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setUserTopDialogOpen(false)}>Lukk</Button>
-            </DialogActions>
-          </Dialog>
-
-          <Typography color="text.secondary" sx={{ mt: 2 }}>
-            Kun administratorer kan lese disse dataene.
-          </Typography>
-        </Paper>
+        <Typography variant="body2" color="text.secondary">
+          Kun administratorer kan lese disse dataene.
+        </Typography>
       </Box>
     </Box>
   );

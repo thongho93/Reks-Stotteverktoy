@@ -29,7 +29,7 @@ import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import VerticalAlignTopRoundedIcon from "@mui/icons-material/VerticalAlignTopRounded";
 import SubjectRoundedIcon from "@mui/icons-material/SubjectRounded";
 import type { Note } from "../types";
-import { NOTE_COLOR_ACCENTS, formatDeleteOn, formatNoteDate, formatReminder, getNotePreviewText, isReminderDue } from "../utils/noteUtils";
+import { NOTE_COLOR_ACCENTS, tagColor, formatDeleteOn, formatNoteDate, formatReminder, getNotePreviewText, isReminderDue } from "../utils/noteUtils";
 import { ColorPicker } from "./ColorPicker";
 import { Highlight } from "./Highlight";
 import { getHighlightTerms, snippetAround } from "../utils/highlight";
@@ -77,6 +77,16 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
   React.useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
   const terms = React.useMemo(() => getHighlightTerms(query), [query]);
+  // Tagger utheves både for vanlige søkeord og for #tag-termer.
+  const tagTerms = React.useMemo(
+    () =>
+      query
+        .toLocaleLowerCase("nb-NO")
+        .split(/\s+/)
+        .map((t) => t.replace(/^#/, ""))
+        .filter((t) => t.length > 0),
+    [query],
+  );
   const accent = note.color ? NOTE_COLOR_ACCENTS[note.color] : null;
 
   const preview = React.useMemo(
@@ -87,7 +97,13 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
   const checklistActive = note.checklistItems.filter((i) => !i.done);
   const checklistDone = note.checklistItems.length - checklistActive.length;
   const checklistTotal = note.checklistItems.length;
-  const shownChecklist = [...checklistActive, ...note.checklistItems.filter((i) => i.done)].slice(0, MAX_CHECKLIST_ROWS);
+  const matchesTerms = (text: string) => terms.length > 0 && terms.some((t) => text.toLocaleLowerCase("nb-NO").includes(t));
+  // Under søk vises punkter som treffer først, så treffet ikke skjules bak «+N til».
+  const shownChecklist = [
+    ...note.checklistItems.filter((i) => matchesTerms(i.text)),
+    ...checklistActive.filter((i) => !matchesTerms(i.text)),
+    ...note.checklistItems.filter((i) => i.done && !matchesTerms(i.text)),
+  ].slice(0, MAX_CHECKLIST_ROWS);
   const hiddenChecklist = checklistTotal - shownChecklist.length;
 
   const triggerCopy = () => {
@@ -233,7 +249,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
         >
           <Highlight text={note.title || "Uten tittel"} terms={terms} />
         </Typography>
-        <Tooltip title={note.isFavorite ? "Fjern fra favoritter" : "Legg til i favoritter"}>
+        <Tooltip title={note.isFavorite ? "Fjern fra favoritter" : "Merk som favoritt (festes øverst)"}>
           <IconButton
             size="small"
             aria-label={note.isFavorite ? "Fjern fra favoritter" : "Legg til i favoritter"}
@@ -311,7 +327,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
               whiteSpace: "pre-line",
               wordBreak: "break-word",
               display: "-webkit-box",
-              WebkitLineClamp: 6,
+              WebkitLineClamp: 5,
               WebkitBoxOrient: "vertical",
               overflow: "hidden",
             }}
@@ -321,13 +337,17 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
         )
       )}
 
+      {/* Metadata nederst: tagger, påminnelse og bunnlinje står på samme linje på tvers av kort */}
+      <Box sx={{ mt: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
       {/* Tags */}
       {note.tags.length > 0 && (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-          {note.tags.slice(0, MAX_TAGS).map((tag) => (
+          {note.tags.slice(0, MAX_TAGS).map((tag) => {
+            const color = tagColor(tag);
+            return (
             <Chip
               key={tag}
-              label={`#${tag}`}
+              label={<Highlight text={`#${tag}`} terms={tagTerms} />}
               size="small"
               onClick={(e) => {
                 e.stopPropagation();
@@ -337,12 +357,13 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
                 height: 22,
                 fontSize: "0.72rem",
                 fontWeight: 600,
-                color: "primary.main",
-                bgcolor: (theme) => alpha(theme.palette.primary.main, theme.palette.mode === "dark" ? 0.18 : 0.1),
-                "&:hover": { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.2) },
+                color,
+                bgcolor: (theme) => alpha(color, theme.palette.mode === "dark" ? 0.2 : 0.12),
+                "&:hover": { bgcolor: alpha(color, 0.3) },
               }}
             />
-          ))}
+            );
+          })}
           {note.tags.length > MAX_TAGS && (
             <Typography variant="caption" color="text.disabled" sx={{ alignSelf: "center" }}>
               +{note.tags.length - MAX_TAGS}
@@ -400,7 +421,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
       )}
 
       {/* Bunn: dato + handlinger */}
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: "auto", pt: 0.25, minHeight: 32 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pt: 0.25, minHeight: 32 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="caption" color="text.secondary" sx={{ opacity: 0.85 }}>
             {formatNoteDate(note.updatedAtMs)}
@@ -489,6 +510,7 @@ function NoteCardImpl({ note, selected, dragging, dragOver, query, canMoveToFron
             </Tooltip>
           </Box>
         )}
+      </Box>
       </Box>
 
       <Menu

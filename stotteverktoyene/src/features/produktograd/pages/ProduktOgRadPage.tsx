@@ -71,6 +71,7 @@ import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import SentimentSatisfiedAltRoundedIcon from "@mui/icons-material/SentimentSatisfiedAltRounded";
 import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { logItem } from "../../../shared/services/usage";
 import { db } from "../../../firebase/firebase";
 import {
   FAGLIG_DOC_QUERY_KEY,
@@ -828,6 +829,22 @@ export default function ProduktOgRadPage() {
 
   const handleSelectTab = (key: string) => navigate(tabUrl(key));
   selectTabRef.current = handleSelectTab;
+
+  // Statistikk: hvilken fane eller hvilket dokument brukeren ser på. Logges når navnet er kjent.
+  const loggedTabRef = useRef<string | null>(null);
+  const activeTabLabel =
+    activeTabKey === HOME_TAB_KEY
+      ? "Forside"
+      : activeTabKey === PRODUCT_TAB_KEY
+      ? "Produktsøk"
+      : activeTabKey === ROUTINES_TAB_KEY
+      ? "Rutiner"
+      : fagligTabItems.find((t) => t.id === activeTabKey)?.label ?? null;
+  useEffect(() => {
+    if (!activeTabLabel || loggedTabRef.current === activeTabKey) return;
+    loggedTabRef.current = activeTabKey;
+    void logItem("produktograd", "view", `fane__${activeTabKey}`, activeTabLabel);
+  }, [activeTabKey, activeTabLabel]);
 
   // Flisene på forsiden: samme faner og rekkefølge som fanelinjen.
   const homeTiles = useMemo<HomeTile[]>(() => {

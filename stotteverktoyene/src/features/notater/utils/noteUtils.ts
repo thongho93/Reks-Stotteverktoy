@@ -29,6 +29,16 @@ export const NOTE_COLOR_ACCENTS: Record<string, string> = {
   "#FFEDE1": "#F4511E",
 };
 
+/** Farger en tagg kan få. Samme tagg gir alltid samme farge, uansett notat. */
+const TAG_COLORS = ["#1E88E5", "#43A047", "#EC407A", "#FB8C00", "#AB47BC", "#00897B", "#5C6BC0", "#F4511E"] as const;
+
+export function tagColor(tag: string): string {
+  const key = tag.trim().toLocaleLowerCase("nb-NO");
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return TAG_COLORS[hash % TAG_COLORS.length];
+}
+
 export function isValidNoteColor(value: unknown): value is string {
   return typeof value === "string" && (NOTE_COLORS as readonly string[]).includes(value);
 }

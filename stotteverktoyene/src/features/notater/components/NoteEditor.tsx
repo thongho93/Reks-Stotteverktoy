@@ -4,13 +4,12 @@ import {
   Box,
   Checkbox,
   Chip,
+  Collapse,
   IconButton,
   InputBase,
   Popover,
   Button,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -26,6 +25,7 @@ import NotesRoundedIcon from "@mui/icons-material/NotesRounded";
 import ChecklistRoundedIcon from "@mui/icons-material/ChecklistRounded";
 import StarBorderRoundedIcon from "@mui/icons-material/StarBorderRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import { alpha } from "@mui/material/styles";
 import { buildPasteHtml, escapeHtml, NOTE_ALLOWED_STYLE_PROPS } from "../../../shared/lib/richText";
 import type { NoteChecklistItem, NoteDraft } from "../types";
 import {
@@ -34,6 +34,7 @@ import {
   normalizeLinkUrl,
   sortChecklistItems,
   stripHtml,
+  tagColor,
 } from "../utils/noteUtils";
 import { ColorPicker } from "./ColorPicker";
 import { AutoDeleteField } from "./AutoDeleteField";
@@ -81,6 +82,7 @@ export function NoteEditor({
   titleTrailing,
 }: NoteEditorProps) {
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const toolbarRef = React.useRef<HTMLDivElement>(null);
   const [format, setFormat] = React.useState({ bold: false, italic: false, underline: false, link: false });
   const [linkAnchor, setLinkAnchor] = React.useState<HTMLElement | null>(null);
   const [linkUrl, setLinkUrl] = React.useState("");
@@ -88,6 +90,8 @@ export function NoteEditor({
   const linkRangeRef = React.useRef<Range | null>(null);
   const linkTargetRef = React.useRef<HTMLAnchorElement | null>(null);
   const [focusItemId, setFocusItemId] = React.useState<string | null>(null);
+  // Formateringsknappene vises først når teksten har fokus (eller lenke-popupen er åpen).
+  const [editorFocused, setEditorFocused] = React.useState(false);
   const itemRefs = React.useRef(new Map<string, HTMLInputElement>());
 
   // contentEditable er ukontrollert: sett innhold kun ved nytt notat / bytte av modus.
@@ -267,13 +271,22 @@ export function NoteEditor({
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, minHeight: 0 }}>
       {/* Tittel + favoritt */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-        <Tooltip title={draft.isFavorite ? "Fjern fra favoritter" : "Legg til i favoritter"}>
+        <Tooltip title={draft.isFavorite ? "Fjern fra favoritter" : "Merk som favoritt – festes øverst i listen"}>
           <IconButton
             size="small"
             onClick={() => onChange({ isFavorite: !draft.isFavorite })}
             aria-pressed={draft.isFavorite}
             aria-label="Favoritt"
-            sx={{ color: draft.isFavorite ? "warning.main" : "text.disabled", flexShrink: 0, ml: -0.75 }}
+            sx={(theme) => ({
+              color: draft.isFavorite ? "warning.main" : "text.secondary",
+              bgcolor: draft.isFavorite ? alpha(theme.palette.warning.main, 0.16) : "transparent",
+              flexShrink: 0,
+              ml: -0.75,
+              "&:hover": {
+                color: "warning.main",
+                bgcolor: alpha(theme.palette.warning.main, draft.isFavorite ? 0.24 : 0.1),
+              },
+            })}
           >
             {draft.isFavorite ? <StarRoundedIcon /> : <StarBorderRoundedIcon />}
           </IconButton>
@@ -294,11 +307,32 @@ export function NoteEditor({
           inputProps={{ "aria-label": "Tittel", "data-note-editor-title": "" }}
           sx={{ fontSize: "1.25rem", fontWeight: 700, lineHeight: 1.3, color: "text.primary" }}
         />
+        <Tooltip title={draft.mode === "text" ? "Gjør om til sjekkliste" : "Gjør om til tekst"}>
+          <Button
+            size="small"
+            color="inherit"
+            startIcon={
+              draft.mode === "text" ? <ChecklistRoundedIcon sx={{ fontSize: 16 }} /> : <NotesRoundedIcon sx={{ fontSize: 16 }} />
+            }
+            onClick={() => toggleMode(null, draft.mode === "text" ? "checklist" : "text")}
+            aria-label={draft.mode === "text" ? "Gjør om til sjekkliste" : "Gjør om til tekst"}
+            sx={{ textTransform: "none", fontWeight: 600, color: "text.secondary", flexShrink: 0, borderRadius: 1.5, py: 0.1 }}
+          >
+            {draft.mode === "text" ? "Sjekkliste" : "Tekst"}
+          </Button>
+        </Tooltip>
         {titleTrailing}
       </Box>
 
-      {/* Verktøylinje */}
+      {/* Verktøylinje: vises først når teksten har fokus */}
+      <Collapse in={draft.mode === "text" && (editorFocused || Boolean(linkAnchor))} unmountOnExit={false} sx={{ mt: -0.5 }}>
       <Box
+        ref={toolbarRef}
+        onFocus={() => setEditorFocused(true)}
+        onBlur={(e: React.FocusEvent) => {
+          const next = e.relatedTarget as Node | null;
+          if (!next || (!toolbarRef.current?.contains(next) && !contentRef.current?.contains(next))) setEditorFocused(false);
+        }}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -309,33 +343,6 @@ export function NoteEditor({
           borderColor: "divider",
         }}
       >
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={draft.mode}
-          onChange={toggleMode}
-          aria-label="Notattype"
-          sx={{
-            mr: 0.75,
-            "& .MuiToggleButton-root": {
-              textTransform: "none",
-              gap: 0.5,
-              px: 1.25,
-              py: 0.25,
-              fontSize: "0.8125rem",
-              borderRadius: 1.5,
-              "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
-            },
-          }}
-        >
-          <ToggleButton value="text">
-            <NotesRoundedIcon sx={{ fontSize: 16 }} /> Tekst
-          </ToggleButton>
-          <ToggleButton value="checklist">
-            <ChecklistRoundedIcon sx={{ fontSize: 16 }} /> Sjekkliste
-          </ToggleButton>
-        </ToggleButtonGroup>
-
         {draft.mode === "text" && (
           <>
             {[
@@ -391,6 +398,7 @@ export function NoteEditor({
           </>
         )}
       </Box>
+      </Collapse>
 
       {/* Innhold */}
       {draft.mode === "text" ? (
@@ -403,6 +411,11 @@ export function NoteEditor({
           aria-label="Notatinnhold"
           data-note-editor-content=""
           data-placeholder="Skriv notatet her…"
+          onFocus={() => setEditorFocused(true)}
+          onBlur={(e: React.FocusEvent) => {
+            const next = e.relatedTarget as Node | null;
+            if (!next || !toolbarRef.current?.contains(next)) setEditorFocused(false);
+          }}
           onInput={syncContent}
           onPaste={(e: React.ClipboardEvent) => {
             e.preventDefault();
@@ -494,16 +507,25 @@ export function NoteEditor({
 
       {/* Tags + farge */}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25, pt: 1.25, borderTop: "1px solid", borderColor: "divider" }}>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, alignItems: "center" }}>
-          {draft.tags.map((tag) => (
-            <Chip
-              key={tag}
-              label={`#${tag}`}
-              size="small"
-              onDelete={() => onChange({ tags: draft.tags.filter((t) => t !== tag) })}
-              sx={{ bgcolor: "action.selected", color: "primary.main", fontWeight: 600 }}
-            />
-          ))}
+        <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 2, rowGap: 1, alignItems: "center" }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, alignItems: "center" }}>
+          {draft.tags.map((tag) => {
+            const color = tagColor(tag);
+            return (
+              <Chip
+                key={tag}
+                label={`#${tag}`}
+                size="small"
+                onDelete={() => onChange({ tags: draft.tags.filter((t) => t !== tag) })}
+                sx={{
+                  bgcolor: alpha(color, 0.2),
+                  color,
+                  fontWeight: 600,
+                  "& .MuiChip-deleteIcon": { color: alpha(color, 0.7), "&:hover": { color } },
+                }}
+              />
+            );
+          })}
           <TagAdder
             suggestions={tagSuggestions.filter((t) => !draft.tags.includes(t))}
             onAdd={(raw) => {
@@ -511,8 +533,7 @@ export function NoteEditor({
               if (tag && !draft.tags.includes(tag)) onChange({ tags: [...draft.tags, tag] });
             }}
           />
-        </Box>
-        <Box sx={{ display: "flex", alignItems: "center", columnGap: 3, rowGap: 1.25, flexWrap: "wrap" }}>
+          </Box>
           <ReminderField value={draft.reminderAtMs} onChange={(reminderAtMs) => onChange({ reminderAtMs })} />
           <AutoDeleteField value={draft.deleteOn} onChange={(deleteOn) => onChange({ deleteOn })} />
         </Box>
