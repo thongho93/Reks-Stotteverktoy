@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, type Theme } from "@mui/material/styles";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import AppUpdater from "./AppUpdater";
 import { RequireAuth } from "./auth/RequireAuth";
 import { installCopyTracking, logUsage, type UsagePage } from "../shared/services/usage";
@@ -56,6 +56,16 @@ import {
   type FagligDocTitle,
 } from "../features/produktograd/fagligTabs";
 import { NavigationGuardProvider, useGuardedNavigate } from "../shared/hooks/useNavigationGuard";
+import { SplitDivider, SplitPane } from "./splitView";
+import {
+  isSplitEmbedded,
+  SPLIT_NAVIGATE_MESSAGE,
+  SPLIT_PATH_MESSAGE,
+  useSplitView,
+  type SplitPageOption,
+} from "./useSplitView";
+import VerticalSplitRoundedIcon from "@mui/icons-material/VerticalSplitRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 
 
 const HomePage = React.lazy(() => import("./HomePage"));
@@ -238,7 +248,48 @@ function RouteLoader() {
   );
 }
 
-function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+type SidebarSplitProps = {
+  /** Skjermen er bred nok til delt visning. */
+  available: boolean;
+  /** Delt visning er på akkurat nå. */
+  active: boolean;
+  onToggle: () => void;
+  /** Åpne en side i høyre panel. */
+  onOpen: (path: string) => void;
+};
+
+/** Sidene man kan velge mellom, ut fra tilgangene til brukeren. Brukes av velgeren i høyre panel. */
+function useSplitPageOptions(): SplitPageOption[] {
+  const { isOwner, isAdmin, isRekspert, role } = useAuthUser();
+  return React.useMemo(() => {
+    const items: SidebarItem[] = [...MAIN_ITEMS];
+    if (Boolean(isRekspert) || role === "rekspert" || Boolean(isOwner)) {
+      items.push({ label: "Rekspert", path: "/rekspert", Icon: WrenchIcon, ...NAV_COLORS.rekspert });
+    }
+    if (Boolean(isAdmin) || Boolean(isOwner)) {
+      items.push({
+        label: "Tekststatistikk",
+        path: "/rekspert/tekststatistikk",
+        Icon: ChartColumnIcon,
+        ...NAV_COLORS.statistikk,
+      });
+    }
+    if (isOwner) {
+      items.push({ label: "Innspill", path: "/rekspert/feedbacks", Icon: InboxIcon, ...NAV_COLORS.innspill });
+    }
+    return items.map((item) => ({ label: item.label, path: item.path, color: item.color }));
+  }, [isOwner, isAdmin, isRekspert, role]);
+}
+
+function Sidebar({
+  collapsed,
+  onToggle,
+  split,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  split: SidebarSplitProps;
+}) {
   const { user, isOwner, isAdmin, isRekspert, role } = useAuthUser();
   const fagligDocs = useFagligDocTitles(user?.uid);
   const mainItems = MAIN_ITEMS.map((item) =>
@@ -356,7 +407,13 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const iconColor = (theme: Theme, item: SidebarItem) =>
     theme.palette.mode === "dark" ? item.color : item.strong;
 
-  const goTo = (item: SidebarItem) => {
+  const goTo = (item: SidebarItem, e?: React.MouseEvent) => {
+    // Ctrl- eller Cmd-klikk åpner siden i høyre panel når delt visning er tilgjengelig.
+    if (e && (e.ctrlKey || e.metaKey) && split.available) {
+      logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+      split.onOpen(item.path);
+      return;
+    }
     logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
     navigate(item.path);
     setFlyout(null);
@@ -472,12 +529,18 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         <Box
           onMouseEnter={hasFlyout ? (e) => openFlyout(item.path, e.currentTarget) : undefined}
           onMouseLeave={hasFlyout ? scheduleFlyoutClose : undefined}
-          sx={{ position: "relative", px: collapsed ? 0 : 1.5, display: "flex", justifyContent: "center" }}
+          sx={{
+            position: "relative",
+            px: collapsed ? 0 : 1.5,
+            display: "flex",
+            justifyContent: "center",
+            "&:hover .split-open": { opacity: 1 },
+          }}
         >
           <Tooltip title={collapsed && !hasFlyout ? item.label : ""} placement="right">
             <ListItemButton
               selected={selected}
-              onClick={() => goTo(item)}
+              onClick={(e) => goTo(item, e)}
               aria-label={collapsed ? item.label : undefined}
               aria-current={selected ? "page" : undefined}
               sx={(theme) =>
@@ -558,6 +621,31 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             >
               {open ? <ChevronUpIcon sx={{ fontSize: 18 }} /> : <ChevronDownIcon sx={{ fontSize: 18 }} />}
             </IconButton>
+          )}
+          {split.available && !collapsed && (
+            <Tooltip title="Åpne i delt visning til høyre" placement="top">
+              <IconButton
+                size="small"
+                className="split-open"
+                aria-label={`Åpne ${item.label} i delt visning`}
+                onClick={() => {
+                  logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+                  split.onOpen(item.path);
+                }}
+                sx={{
+                  position: "absolute",
+                  right: hasSub ? 52 : 20,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "text.secondary",
+                  opacity: 0,
+                  transition: "opacity 120ms ease",
+                  "&:focus-visible": { opacity: 1 },
+                }}
+              >
+                <OpenInNewRoundedIcon sx={{ fontSize: 16, transform: "scaleX(-1)" }} />
+              </IconButton>
+            </Tooltip>
           )}
           {renderFlyout(item)}
         </Box>
@@ -790,29 +878,35 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             </Typography>
           </Box>
         </Tooltip>
+        {split.available && (
+          <Tooltip
+            title={split.active ? "Lukk delt visning" : "Delt visning: to sider side om side (Ctrl-klikk på en meny åpner den til høyre)"}
+            placement={collapsed ? "right" : "top"}
+          >
+            <IconButton
+              onClick={split.onToggle}
+              aria-label={split.active ? "Lukk delt visning" : "Åpne delt visning"}
+              aria-pressed={split.active}
+              sx={(theme) => ({
+                color: split.active ? theme.palette.primary.main : "text.secondary",
+                backgroundColor: split.active ? alpha(theme.palette.primary.main, 0.14) : "transparent",
+              })}
+            >
+              <VerticalSplitRoundedIcon />
+            </IconButton>
+          </Tooltip>
+        )}
         <ProfileMenu />
       </Box>
     </Drawer>
   );
 }
 
-function Layout() {
-  const [collapsed, setCollapsed] = React.useState<boolean>(() => {
-    const stored = localStorage.getItem("sidebar-collapsed");
-    return stored === "true";
-  });
-  React.useEffect(() => {
-    localStorage.setItem("sidebar-collapsed", String(collapsed));
-  }, [collapsed]);
-
+/** Anbrudd holdes montert når det først er åpnet, så skjemaet ikke laster på nytt ved sidebytte. */
+function useAnbruddMount() {
   const location = useLocation();
   const isAnbruddRoute = location.pathname === "/anbrudd" || location.pathname === "/produktskjema";
   const [keepAnbruddMounted, setKeepAnbruddMounted] = React.useState(isAnbruddRoute);
-
-  React.useEffect(() => {
-    logUsage("app_open");
-    installCopyTracking();
-  }, []);
 
   React.useEffect(() => {
     warmConnection(ANBRUDD_FORM_URL);
@@ -830,7 +924,106 @@ function Layout() {
     }
   }, [isAnbruddRoute]);
 
+  return { isAnbruddRoute, keepAnbruddMounted };
+}
+
+/** Sidene i hovedflaten. */
+function MainContent({
+  isAnbruddRoute,
+  keepAnbruddMounted,
+}: {
+  isAnbruddRoute: boolean;
+  keepAnbruddMounted: boolean;
+}) {
+  return (
+    <>
+      {keepAnbruddMounted && (
+        <Box sx={{ display: isAnbruddRoute ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, mx: -2, my: -2, p: 0 }}>
+          <Suspense fallback={<RouteLoader />}>
+            <AndbruddPage />
+          </Suspense>
+        </Box>
+      )}
+
+      <Box sx={{ display: isAnbruddRoute ? "none" : "block", flex: 1, overflowY: "auto" }}>
+        <Suspense fallback={<RouteLoader />}>
+          <AppRoutes />
+        </Suspense>
+      </Box>
+    </>
+  );
+}
+
+function Layout() {
+  return isSplitEmbedded() ? <EmbeddedLayout /> : <FullLayout />;
+}
+
+/** Høyre panel i delt visning: samme sider, men uten meny. Snakker med hovedvinduet via meldinger. */
+function EmbeddedLayout() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
   const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
+
+  React.useEffect(() => {
+    installCopyTracking();
+  }, []);
+
+  // Fortell hovedvinduet hvor vi er, så valget huskes og tittelen i panelet stemmer.
+  React.useEffect(() => {
+    window.parent.postMessage(
+      { type: SPLIT_PATH_MESSAGE, path: `${location.pathname}${location.search}` },
+      window.location.origin
+    );
+  }, [location.pathname, location.search]);
+
+  // Hovedvinduet kan be oss bytte side (velgeren i panelhodet).
+  React.useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent) return;
+      const data = e.data as { type?: string; path?: unknown } | null;
+      if (data?.type === SPLIT_NAVIGATE_MESSAGE && typeof data.path === "string" && data.path.startsWith("/")) {
+        navigate(data.path);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [navigate]);
+
+  return (
+    <NavigationGuardProvider>
+      <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
+        <GlobalSearch open={searchOpen} onClose={closeSearch} />
+        <Box component="main" sx={{ flex: 1, minWidth: 0, p: 2, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+          <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
+        </Box>
+      </Box>
+    </NavigationGuardProvider>
+  );
+}
+
+function FullLayout() {
+  const [collapsed, setCollapsed] = React.useState<boolean>(() => {
+    const stored = localStorage.getItem("sidebar-collapsed");
+    return stored === "true";
+  });
+  React.useEffect(() => {
+    localStorage.setItem("sidebar-collapsed", String(collapsed));
+  }, [collapsed]);
+
+  const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
+
+  React.useEffect(() => {
+    logUsage("app_open");
+    installCopyTracking();
+  }, []);
+
+  const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
+
+  // Delt visning: hovedsiden til venstre, en ekstra side i en egen kopi av appen til høyre.
+  const split = useSplitView();
+  const splitOptions = useSplitPageOptions();
+  const contentRef = React.useRef<HTMLDivElement>(null);
 
   return (
     <NavigationGuardProvider>
@@ -840,58 +1033,86 @@ function Layout() {
           <FeedbackLauncher />
           <NoteReminderLauncher />
         </Suspense>
-        <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
-        <Box component="main" sx={{ flex: 1, p: 2, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          {keepAnbruddMounted && (
-            <Box sx={{ display: isAnbruddRoute ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, mx: -2, my: -2, p: 0 }}>
-              <Suspense fallback={<RouteLoader />}>
-                <AndbruddPage />
-              </Suspense>
-            </Box>
-          )}
-
-          <Box sx={{ display: isAnbruddRoute ? "none" : "block", flex: 1, overflowY: "auto" }}>
-            <Suspense fallback={<RouteLoader />}>
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/omeq" element={<OMEQPage />} />
-                <Route path="/lagerbeholdning" element={<LagerbeholdningPage />} />
-                <Route path="/standardtekster" element={<StandardTekstPage />} />
-                <Route path="/interaksjoner" element={<InteraksjonerPage />} />
-                <Route path="/produkt-og-rad" element={<ProduktOgRadPage />} />
-                <Route path="/profil" element={<ProfilePage />} />
-                <Route path="/statistikk" element={<StatistikkPage />} />
-                <Route path="/produktskjema" element={<Navigate to="/anbrudd" replace />} />
-                <Route path="/anbrudd" element={null} />
-                <Route path="/tilbakemelding" element={<NotesPage />} />
-                <Route path="/innspill" element={<InnspillPage />} />
-                <Route path="/hva-er-nytt" element={<HvaErNyttPage />} />
-                <Route element={<RequireRekspert />}>
-                  <Route path="/rekspert" element={<RekspertPage />} />
-                </Route>
-                <Route element={<RequireAdmin />}>
-                  <Route
-                    path="/rekspert/tekststatistikk"
-                    element={<StandardtekstStatistikkPage />}
-                  />
-                </Route>
-                <Route element={<RequireOwner />}>
-                  <Route path="/rekspert/feedbacks" element={<FeedbackPage />} />
-                </Route>
-                <Route path="*" element={<Navigate to="/omeq" replace />} />
-              </Routes>
-            </Suspense>
+        <Sidebar
+          collapsed={collapsed}
+          onToggle={() => setCollapsed((v) => !v)}
+          split={{ available: split.available, active: split.active, onToggle: split.toggle, onOpen: split.openWith }}
+        />
+        <Box ref={contentRef} sx={{ flex: 1, minWidth: 0, display: "flex" }}>
+          <Box
+            component="main"
+            sx={{
+              flex: split.active ? `0 0 calc(${split.ratio * 100}% - 5px)` : 1,
+              minWidth: 0,
+              p: 2,
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+            }}
+          >
+            <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
           </Box>
+
+          {split.active && (
+            <>
+              <SplitDivider containerRef={contentRef} ratio={split.ratio} onRatioChange={split.setRatio} />
+              <Box
+                component="section"
+                aria-label="Delt visning"
+                sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}
+              >
+                <SplitPane
+                  key={split.openCount}
+                  entryPath={split.entryPath}
+                  options={splitOptions}
+                  onPathChange={split.setPath}
+                  onClose={split.close}
+                />
+              </Box>
+            </>
+          )}
         </Box>
       </Box>
     </NavigationGuardProvider>
   );
 }
 
+/** Alle sidene. */
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomePage />} />
+      <Route path="/omeq" element={<OMEQPage />} />
+      <Route path="/lagerbeholdning" element={<LagerbeholdningPage />} />
+      <Route path="/standardtekster" element={<StandardTekstPage />} />
+      <Route path="/interaksjoner" element={<InteraksjonerPage />} />
+      <Route path="/produkt-og-rad" element={<ProduktOgRadPage />} />
+      <Route path="/profil" element={<ProfilePage />} />
+      <Route path="/statistikk" element={<StatistikkPage />} />
+      <Route path="/produktskjema" element={<Navigate to="/anbrudd" replace />} />
+      <Route path="/anbrudd" element={null} />
+      <Route path="/tilbakemelding" element={<NotesPage />} />
+      <Route path="/innspill" element={<InnspillPage />} />
+      <Route path="/hva-er-nytt" element={<HvaErNyttPage />} />
+      <Route element={<RequireRekspert />}>
+        <Route path="/rekspert" element={<RekspertPage />} />
+      </Route>
+      <Route element={<RequireAdmin />}>
+        <Route path="/rekspert/tekststatistikk" element={<StandardtekstStatistikkPage />} />
+      </Route>
+      <Route element={<RequireOwner />}>
+        <Route path="/rekspert/feedbacks" element={<FeedbackPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/omeq" replace />} />
+    </Routes>
+  );
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <AppUpdater />
+      {/* Panelet i delt visning er en kopi av appen: oppdatering og dialoger håndteres av hovedvinduet. */}
+      {!isSplitEmbedded() && <AppUpdater />}
       <Suspense fallback={<RouteLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

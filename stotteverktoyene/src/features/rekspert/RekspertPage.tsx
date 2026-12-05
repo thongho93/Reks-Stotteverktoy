@@ -76,7 +76,7 @@ function RekspertContent() {
 
   return (
     // Regnearket får hele flaten: ingen maksbredde eller ekstra marg, og det fyller høyden under tittelraden.
-    <Box sx={{ display: "flex", flexDirection: "column", width: "100%", height: "calc(100dvh - 32px)", minHeight: 480 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", minHeight: 480 }}>
       <Box
         sx={{
           display: "flex",
