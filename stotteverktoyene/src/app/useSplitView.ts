@@ -5,16 +5,11 @@ import { useMediaQuery } from "@mui/material";
 export const SPLIT_FRAME_NAME = "reks-split-pane";
 /** Panelet forteller hovedvinduet hvilken adresse det står på. */
 export const SPLIT_PATH_MESSAGE = "reks-split-path";
-/** Hovedvinduet ber panelet gå til en annen side. */
-export const SPLIT_NAVIGATE_MESSAGE = "reks-split-navigate";
 
 /** Er denne kopien av appen høyre panel i delt visning? */
 export function isSplitEmbedded(): boolean {
   return typeof window !== "undefined" && window.name === SPLIT_FRAME_NAME && window.parent !== window;
 }
-
-/** Tilgjengelig side i velgeren i panelet. */
-export type SplitPageOption = { label: string; path: string; color: string };
 
 /** Delt visning krever bredde nok til at begge sidene får plass. */
 const SPLIT_MIN_WIDTH = 1100;

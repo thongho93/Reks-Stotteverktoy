@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, type Theme } from "@mui/material/styles";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import AppUpdater from "./AppUpdater";
 import { RequireAuth } from "./auth/RequireAuth";
 import { installCopyTracking, logUsage, type UsagePage } from "../shared/services/usage";
@@ -59,10 +59,8 @@ import { NavigationGuardProvider, useGuardedNavigate } from "../shared/hooks/use
 import { SplitDivider, SplitPane } from "./splitView";
 import {
   isSplitEmbedded,
-  SPLIT_NAVIGATE_MESSAGE,
   SPLIT_PATH_MESSAGE,
   useSplitView,
-  type SplitPageOption,
 } from "./useSplitView";
 import VerticalSplitRoundedIcon from "@mui/icons-material/VerticalSplitRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
@@ -257,29 +255,6 @@ type SidebarSplitProps = {
   /** Åpne en side i høyre panel. */
   onOpen: (path: string) => void;
 };
-
-/** Sidene man kan velge mellom, ut fra tilgangene til brukeren. Brukes av velgeren i høyre panel. */
-function useSplitPageOptions(): SplitPageOption[] {
-  const { isOwner, isAdmin, isRekspert, role } = useAuthUser();
-  return React.useMemo(() => {
-    const items: SidebarItem[] = [...MAIN_ITEMS];
-    if (Boolean(isRekspert) || role === "rekspert" || Boolean(isOwner)) {
-      items.push({ label: "Rekspert", path: "/rekspert", Icon: WrenchIcon, ...NAV_COLORS.rekspert });
-    }
-    if (Boolean(isAdmin) || Boolean(isOwner)) {
-      items.push({
-        label: "Tekststatistikk",
-        path: "/rekspert/tekststatistikk",
-        Icon: ChartColumnIcon,
-        ...NAV_COLORS.statistikk,
-      });
-    }
-    if (isOwner) {
-      items.push({ label: "Innspill", path: "/rekspert/feedbacks", Icon: InboxIcon, ...NAV_COLORS.innspill });
-    }
-    return items.map((item) => ({ label: item.label, path: item.path, color: item.color }));
-  }, [isOwner, isAdmin, isRekspert, role]);
-}
 
 function Sidebar({
   collapsed,
@@ -961,10 +936,9 @@ function Layout() {
 /** Panelet kan ikke åpne en ny delt visning inni seg selv. */
 const NO_SPLIT: SidebarSplitProps = { available: false, active: false, onToggle: () => {}, onOpen: () => {} };
 
-/** Høyre panel i delt visning: samme sider og egen meny. Snakker med hovedvinduet via meldinger. */
+/** Høyre panel i delt visning: samme sider og egen meny. Melder fra til hovedvinduet hvilken side den står på. */
 function EmbeddedLayout() {
   const location = useLocation();
-  const navigate = useNavigate();
   const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
   const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
   // Egen tilstand, ikke lagret: hovedvinduets valg av smal/bred meny skal ikke påvirkes.
@@ -974,26 +948,13 @@ function EmbeddedLayout() {
     installCopyTracking();
   }, []);
 
-  // Fortell hovedvinduet hvor vi er, så valget huskes og tittelen i panelet stemmer.
+  // Fortell hovedvinduet hvor vi er, så valget huskes.
   React.useEffect(() => {
     window.parent.postMessage(
       { type: SPLIT_PATH_MESSAGE, path: `${location.pathname}${location.search}` },
       window.location.origin
     );
   }, [location.pathname, location.search]);
-
-  // Hovedvinduet kan be oss bytte side (velgeren i panelhodet).
-  React.useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      if (e.origin !== window.location.origin || e.source !== window.parent) return;
-      const data = e.data as { type?: string; path?: unknown } | null;
-      if (data?.type === SPLIT_NAVIGATE_MESSAGE && typeof data.path === "string" && data.path.startsWith("/")) {
-        navigate(data.path);
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [navigate]);
 
   return (
     <NavigationGuardProvider>
@@ -1029,7 +990,6 @@ function FullLayout() {
 
   // Delt visning: hovedsiden til venstre, en ekstra side i en egen kopi av appen til høyre.
   const split = useSplitView();
-  const splitOptions = useSplitPageOptions();
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   return (
@@ -1068,13 +1028,7 @@ function FullLayout() {
                 aria-label="Delt visning"
                 sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}
               >
-                <SplitPane
-                  key={split.openCount}
-                  entryPath={split.entryPath}
-                  options={splitOptions}
-                  onPathChange={split.setPath}
-                  onClose={split.close}
-                />
+                <SplitPane key={split.openCount} entryPath={split.entryPath} onPathChange={split.setPath} />
               </Box>
             </>
           )}
