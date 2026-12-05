@@ -6,7 +6,8 @@ import {
   Chip,
   IconButton,
   InputBase,
-  Paper,
+  Menu,
+  MenuItem,
   Skeleton,
   Snackbar,
   Switch,
@@ -15,7 +16,10 @@ import {
 } from "@mui/material";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import AlarmRoundedIcon from "@mui/icons-material/AlarmRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import SortRoundedIcon from "@mui/icons-material/SortRounded";
 import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
@@ -31,6 +35,7 @@ import { useNotes } from "../hooks/useNotes";
 import type { Note, NotesRouteState } from "../types";
 import { getNoteClipboardText, getNoteClipboardTextWithTitle, matchesSearch } from "../utils/noteUtils";
 import { pageFrameSx } from "../../../app/pageLayout";
+import { logAction } from "../../../shared/services/usage";
 
 const PURPLE = "#B648E8";
 const GRID_SX = {
@@ -49,6 +54,38 @@ type Toast = {
 };
 
 const ONE_CLICK_STORAGE_KEY = "notater.oneClickCopy";
+
+/** Antall tagger som vises i filterlinjen før resten samles bak «+N flere». */
+const MAX_VISIBLE_TAGS = 6;
+
+type SortMode = "manual" | "updated" | "title";
+const SORT_STORAGE_KEY = "notater.sortMode";
+const SORT_LABELS: Record<SortMode, string> = {
+  manual: "Min rekkefølge",
+  updated: "Sist endret",
+  title: "Tittel A–Å",
+};
+
+/** Valgt sortering huskes per nettleser. Standard: egen rekkefølge. */
+function useSortPreference(): [SortMode, (value: SortMode) => void] {
+  const [value, setValue] = React.useState<SortMode>(() => {
+    try {
+      const stored = window.localStorage.getItem(SORT_STORAGE_KEY);
+      return stored === "updated" || stored === "title" ? stored : "manual";
+    } catch {
+      return "manual";
+    }
+  });
+  const update = React.useCallback((next: SortMode) => {
+    setValue(next);
+    try {
+      window.localStorage.setItem(SORT_STORAGE_KEY, next);
+    } catch {
+      /* lagring utilgjengelig – valget gjelder kun denne økten */
+    }
+  }, []);
+  return [value, update];
+}
 
 /** «Ett klikk kopierer» huskes per nettleser. Standard: på. */
 function useOneClickCopyPreference(): [boolean, (value: boolean) => void] {
@@ -170,6 +207,9 @@ function NotesContent() {
   }, []);
   const [query, setQuery] = React.useState("");
   const [onlyFavorites, setOnlyFavorites] = React.useState(false);
+  const [onlyReminders, setOnlyReminders] = React.useState(false);
+  const [sortMode, setSortMode] = useSortPreference();
+  const [sortAnchor, setSortAnchor] = React.useState<HTMLElement | null>(null);
   const [showTrash, setShowTrash] = React.useState(false);
   const [activeTag, setActiveTag] = React.useState<string | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
@@ -198,18 +238,38 @@ function NotesContent() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "nb-NO"));
   }, [notes]);
   const allTags = React.useMemo(() => tagCounts.map(([tag]) => tag), [tagCounts]);
+  const [showAllTags, setShowAllTags] = React.useState(false);
+  // Viser de mest brukte taggene; aktiv tagg vises alltid.
+  const visibleTags = React.useMemo(() => {
+    if (showAllTags || tagCounts.length <= MAX_VISIBLE_TAGS) return tagCounts;
+    const top = tagCounts.slice(0, MAX_VISIBLE_TAGS);
+    const active = activeTag ? tagCounts.find(([tag]) => tag === activeTag) : undefined;
+    return active && !top.includes(active) ? [...top, active] : top;
+  }, [tagCounts, showAllTags, activeTag]);
   const favoriteCount = React.useMemo(() => notes.filter((n) => n.isFavorite).length, [notes]);
 
-  const filtered = React.useMemo(
-    () =>
-      notes.filter(
-        (n) =>
-          matchesSearch(n, query) &&
-          (!onlyFavorites || n.isFavorite) &&
-          (!activeTag || n.tags.includes(activeTag)),
-      ),
-    [notes, query, onlyFavorites, activeTag],
-  );
+  const reminderCount = React.useMemo(() => notes.filter((n) => n.reminderAtMs !== null).length, [notes]);
+
+  const filtered = React.useMemo(() => {
+    const list = notes.filter(
+      (n) =>
+        matchesSearch(n, query) &&
+        (!onlyFavorites || n.isFavorite) &&
+        (!onlyReminders || n.reminderAtMs !== null) &&
+        (!activeTag || n.tags.includes(activeTag)),
+    );
+    // Påminnelsesfilteret viser det som forfaller først øverst. Ellers følger listen valgt sortering.
+    if (onlyReminders) return [...list].sort((a, b) => (a.reminderAtMs ?? 0) - (b.reminderAtMs ?? 0));
+    if (sortMode === "updated") return [...list].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    if (sortMode === "title") {
+      return [...list].sort((a, b) =>
+        (a.title || "Uten tittel").localeCompare(b.title || "Uten tittel", "nb-NO", { sensitivity: "base" }),
+      );
+    }
+    return list;
+  }, [notes, query, onlyFavorites, onlyReminders, activeTag, sortMode]);
+  // Dra for å sortere virker bare i «Min rekkefølge» (og ikke i påminnelsesvisningen).
+  const canReorder = sortMode === "manual" && !onlyReminders;
   const favorites = React.useMemo(() => filtered.filter((n) => n.isFavorite), [filtered]);
   const others = React.useMemo(() => filtered.filter((n) => !n.isFavorite), [filtered]);
   const visible = React.useMemo(() => (showTrash ? [] : [...favorites, ...others]), [favorites, others, showTrash]);
@@ -219,7 +279,7 @@ function NotesContent() {
   }, [visible]);
 
   const selectedNote = React.useMemo(() => notes.find((n) => n.id === selectedId) ?? null, [notes, selectedId]);
-  const isFiltering = query.trim().length > 0 || onlyFavorites || activeTag !== null;
+  const isFiltering = query.trim().length > 0 || onlyFavorites || onlyReminders || activeTag !== null;
 
   // Hold utvalget gyldig (slettet notat, ny filtrering).
   React.useEffect(() => {
@@ -262,6 +322,8 @@ function NotesContent() {
       }
       try {
         await navigator.clipboard.writeText(text);
+        // Bare handlingen logges, aldri tittel eller innhold.
+        void logAction("tilbakemelding", withTitle ? "kopiert_med_tittel" : "kopiert_uten_tittel");
         showToast({ message: withTitle ? "Kopiert med tittel" : "Kopiert til utklippstavla", severity: "success" });
       } catch {
         showToast({ message: "Kunne ikke kopiere til utklippstavla.", severity: "error" });
@@ -322,6 +384,10 @@ function NotesContent() {
       onDelete: (id) => void handleDelete(id),
       onTagClick: (tag) => setActiveTag(tag),
       onDragStart: (id, event) => {
+        if (!canReorder) {
+          event.preventDefault();
+          return;
+        }
         draggingRef.current = id;
         setDraggingId(id);
         event.dataTransfer.effectAllowed = "move";
@@ -344,7 +410,7 @@ function NotesContent() {
       },
       onDragEnter: (id) => {
         const from = draggingRef.current;
-        if (!from || from === id || groupOf(from) !== groupOf(id)) return;
+        if (!canReorder || !from || from === id || groupOf(from) !== groupOf(id)) return;
         setDragOverId(id);
       },
       onDrop: (id) => {
@@ -352,7 +418,7 @@ function NotesContent() {
         draggingRef.current = null;
         setDraggingId(null);
         setDragOverId(null);
-        if (!from || from === id || groupOf(from) !== groupOf(id)) return;
+        if (!canReorder || !from || from === id || groupOf(from) !== groupOf(id)) return;
         void reorder(from, id);
       },
       onDragEnd: () => {
@@ -361,13 +427,14 @@ function NotesContent() {
         setDragOverId(null);
       },
     }),
-    [copyNote, handleDelete, moveNoteToFront, reorder, toggleChecklistItem, toggleFavorite, updateNote],
+    [canReorder, copyNote, handleDelete, moveNoteToFront, reorder, toggleChecklistItem, toggleFavorite, updateNote],
   );
 
   const clearFilters = () => {
     setShowTrash(false);
     setQuery("");
     setOnlyFavorites(false);
+    setOnlyReminders(false);
     setActiveTag(null);
   };
 
@@ -521,21 +588,22 @@ function NotesContent() {
       {/* Topplinje */}
       <Box
         sx={{
-          display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr minmax(0, 360px) 1fr" },
+          display: { xs: "flex", md: "grid" },
+          // Søkefeltet har samme bredde som «Skriv et nytt notat…» under, og begge står midt på siden.
+          gridTemplateColumns: { md: "minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr)" },
+          flexWrap: "wrap",
           alignItems: "center",
-          gap: { xs: 1.25, md: 2 },
-          px: { xs: 2, md: 3 },
+          columnGap: 2,
+          rowGap: 1,
+          px: 0,
           pt: 0.75,
           pb: 1.25,
-          bgcolor: "background.paper",
-          borderRadius: "4px 4px 0 0",
           borderBottom: "1px solid",
           borderColor: "divider",
           color: "#B07FD4",
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
           <NotesHeaderIcon />
           <Typography component="h1" sx={{ fontSize: "1.25rem", fontWeight: 600, color: "inherit", lineHeight: 1.2 }}>
             Mine notater
@@ -547,8 +615,9 @@ function NotesContent() {
             display: "flex",
             alignItems: "center",
             gap: 1,
-            width: "100%",
-            gridColumn: { md: 2 },
+            flex: "1 1 220px",
+            minWidth: 0,
+            width: { md: "100%" },
             px: 1.5,
             py: 0.5,
             borderRadius: 999,
@@ -569,6 +638,7 @@ function NotesContent() {
             inputRef={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setQuery("")}
             placeholder="Søk i notater eller #tag"
             fullWidth
             inputProps={{ "aria-label": "Søk i notater" }}
@@ -602,14 +672,13 @@ function NotesContent() {
           placement="bottom-end"
         >
           <Box
-            component="label"
             sx={{
               display: "flex",
               alignItems: "center",
-              justifyContent: { xs: "flex-start", md: "flex-end" },
+              flexShrink: 0,
+              ml: "auto",
+              justifySelf: "end",
               gap: 0.5,
-              gridColumn: { md: 3 },
-              cursor: "pointer",
               color: "text.secondary",
               userSelect: "none",
             }}
@@ -627,7 +696,7 @@ function NotesContent() {
         </Tooltip>
       </Box>
 
-      <Paper sx={{ p: { xs: 2, md: 3 }, borderRadius: "0 0 4px 4px", mt: 0, boxShadow: (t) => t.shadows[1] }}>
+      <Box sx={{ pt: { xs: 1.5, md: 2 } }}>
         {error && (
           <Alert severity="error" onClose={() => setError(null)} sx={{ mb: 2 }}>
             {error}
@@ -636,7 +705,7 @@ function NotesContent() {
 
         <Box sx={{ display: "flex", gap: 3, alignItems: "flex-start" }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Box sx={{ maxWidth: 520, mx: "auto", mb: 2.5, display: showTrash ? "none" : "block" }}>
+            <Box sx={{ maxWidth: 520, mx: "auto", mb: 1.5, display: showTrash ? "none" : "block" }}>
               <QuickComposer
                 ref={composerRef}
                 tagSuggestions={allTags}
@@ -658,11 +727,9 @@ function NotesContent() {
                 sx={{
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: 0.75,
-                  mb: 2.5,
-                  overflowX: "auto",
-                  pb: 0.5,
-                  scrollbarWidth: "thin",
+                  mb: 2,
                 }}
                 role="group"
                 aria-label="Filtrer notater"
@@ -671,9 +738,9 @@ function NotesContent() {
                   label={`Alle · ${notes.length}`}
                   size="small"
                   clickable
-                  color={!showTrash && !onlyFavorites && !activeTag ? "primary" : "default"}
-                  variant={!showTrash && !onlyFavorites && !activeTag ? "filled" : "outlined"}
-                  onClick={() => { setShowTrash(false); setOnlyFavorites(false); setActiveTag(null); }}
+                  color={!showTrash && !onlyFavorites && !onlyReminders && !activeTag ? "primary" : "default"}
+                  variant={!showTrash && !onlyFavorites && !onlyReminders && !activeTag ? "filled" : "outlined"}
+                  onClick={() => { setShowTrash(false); setOnlyFavorites(false); setOnlyReminders(false); setActiveTag(null); }}
                   sx={{ fontWeight: 600, flexShrink: 0 }}
                 />
                 {favoriteCount > 0 && (
@@ -688,7 +755,19 @@ function NotesContent() {
                     sx={{ fontWeight: 600, flexShrink: 0 }}
                   />
                 )}
-                {tagCounts.map(([tag, count]) => (
+                {reminderCount > 0 && (
+                  <Chip
+                    icon={<AlarmRoundedIcon sx={{ fontSize: 16 }} />}
+                    label={`Påminnelser · ${reminderCount}`}
+                    size="small"
+                    clickable
+                    color={onlyReminders ? "primary" : "default"}
+                    variant={onlyReminders ? "filled" : "outlined"}
+                    onClick={() => { setShowTrash(false); setOnlyReminders((v) => !v); }}
+                    sx={{ fontWeight: 600, flexShrink: 0 }}
+                  />
+                )}
+                {visibleTags.map(([tag, count]) => (
                   <Chip
                     key={tag}
                     label={`#${tag} · ${count}`}
@@ -700,6 +779,45 @@ function NotesContent() {
                     sx={{ fontWeight: 500, flexShrink: 0 }}
                   />
                 ))}
+                {tagCounts.length > MAX_VISIBLE_TAGS && (
+                  <Chip
+                    label={showAllTags ? "Færre" : `+${tagCounts.length - visibleTags.length} flere`}
+                    size="small"
+                    clickable
+                    variant="outlined"
+                    onClick={() => setShowAllTags((v) => !v)}
+                    sx={{ fontWeight: 600, flexShrink: 0, color: "text.secondary" }}
+                  />
+                )}
+                {!showTrash && notes.length > 1 && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    startIcon={<SortRoundedIcon sx={{ fontSize: 18 }} />}
+                    onClick={(e) => setSortAnchor(e.currentTarget)}
+                    aria-haspopup="menu"
+                    aria-label={`Sorter notater. Valgt: ${onlyReminders ? "Påminnelse først" : SORT_LABELS[sortMode]}`}
+                    sx={{ textTransform: "none", fontWeight: 600, color: "text.secondary", flexShrink: 0, ml: "auto", py: 0.1 }}
+                  >
+                    {onlyReminders ? "Påminnelse først" : SORT_LABELS[sortMode]}
+                  </Button>
+                )}
+                <Menu anchorEl={sortAnchor} open={Boolean(sortAnchor)} onClose={() => setSortAnchor(null)}>
+                  {(Object.keys(SORT_LABELS) as SortMode[]).map((mode) => (
+                    <MenuItem
+                      key={mode}
+                      selected={sortMode === mode}
+                      onClick={() => {
+                        setSortMode(mode);
+                        setSortAnchor(null);
+                      }}
+                      sx={{ minWidth: 180, gap: 1, fontSize: "0.9rem" }}
+                    >
+                      <CheckRoundedIcon sx={{ fontSize: 18, visibility: sortMode === mode ? "visible" : "hidden" }} />
+                      {SORT_LABELS[mode]}
+                    </MenuItem>
+                  ))}
+                </Menu>
                 <Chip
                   icon={<DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />}
                   label={`Slettede · ${trash.length}`}
@@ -711,7 +829,7 @@ function NotesContent() {
                     setSelectedId(null);
                     setShowTrash((v) => !v);
                   }}
-                  sx={{ fontWeight: 600, flexShrink: 0, ml: "auto" }}
+                  sx={{ fontWeight: 600, flexShrink: 0, ml: showTrash || notes.length <= 1 ? "auto" : 0 }}
                 />
                 {isFiltering && !showTrash && (
                   <Button size="small" onClick={clearFilters} sx={{ textTransform: "none", flexShrink: 0, ml: 0.5 }}>
@@ -783,7 +901,7 @@ function NotesContent() {
                 {favorites.length > 0 && (
                   <section aria-label="Favoritter">
                     {showHeadings && (
-                      <SectionHeading icon={<StarRoundedIcon sx={{ fontSize: 16, color: "warning.main" }} />} label="Favoritter" count={favorites.length} />
+                      <SectionHeading icon={<StarRoundedIcon sx={{ fontSize: 16, color: "warning.main" }} />} label="Favoritter · festet øverst" count={favorites.length} />
                     )}
                     {renderCards(favorites)}
                   </section>
@@ -797,8 +915,8 @@ function NotesContent() {
                 {!isFiltering && (
                   <Typography variant="caption" color="text.disabled" sx={{ display: { xs: "none", md: "block" } }}>
                     {oneClickCopy
-                      ? "Klikk et notat for å kopiere det · Rediger-knappen åpner editoren · dra for å endre rekkefølge"
-                      : "Dra et notat for å endre rekkefølge · piltaster for å navigere · Ctrl + C kopierer valgt notat"}
+                      ? `Klikk et notat for å kopiere det · Rediger-knappen åpner editoren${canReorder ? " · dra for å endre rekkefølge" : " · velg «Min rekkefølge» for å dra notater"}`
+                      : `${canReorder ? "Dra et notat for å endre rekkefølge · " : "Velg «Min rekkefølge» for å dra notater · "}piltaster for å navigere · Ctrl + C kopierer valgt notat`}
                   </Typography>
                 )}
               </Box>
@@ -819,7 +937,7 @@ function NotesContent() {
             />
           )}
         </Box>
-      </Paper>
+      </Box>
 
       <Snackbar
         key={toast?.key}

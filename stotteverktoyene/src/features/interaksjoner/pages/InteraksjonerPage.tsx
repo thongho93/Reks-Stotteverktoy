@@ -38,6 +38,7 @@ import { pageFrameSx } from "../../../app/pageLayout";
 import InteractionSearchField from "../components/InteractionSearchField";
 import InteractionDetails from "../components/InteractionDetails";
 import { generateKundetekst } from "../services/claudeService";
+import { logItem } from "../../../shared/services/usage";
 
 import {
   isAvoidRelevance,
@@ -143,6 +144,16 @@ type HistoryItem = {
   selected: InteractionEntity[];
   createdAt: number;
 };
+
+// Statistikk: kombinasjonen av legemidler/virkestoffer brukeren sjekker. Bare navn fra
+// interaksjonskatalogen, aldri tekst brukeren har skrevet selv.
+function selectionItem(selected: InteractionEntity[]) {
+  const sorted = [...selected].sort((a, b) => a.key.localeCompare(b.key));
+  return {
+    id: sorted.map((s) => s.atc || s.key).join("+"),
+    label: sorted.map((s) => s.label).join(" + "),
+  };
+}
 
 export default function InteraksjonerPage() {
   const RED = "#FF5E5B";
@@ -575,6 +586,11 @@ export default function InteraksjonerPage() {
     setResults(matches);
     setActiveResult(0);
     setActiveLinkedStdId(null);
+
+    if (selected.length > 0) {
+      const item = selectionItem(selected);
+      void logItem("interaksjoner", "view", item.id, item.label);
+    }
   }, [index, selected]);
 
 
@@ -596,12 +612,14 @@ export default function InteraksjonerPage() {
 
       try {
         await navigator.clipboard.writeText(text);
+        const item = selectionItem(selected);
+        void logItem("interaksjoner", "copy", item.id, `${item.label} (interaksjonstekst)`);
         showCopySnack("Interaksjonstekst kopiert");
       } catch {
         // ignore
       }
     },
-    [index, showCopySnack]
+    [index, showCopySnack, selected]
   );
 
   const handleCopyStandardtekst = React.useCallback(
@@ -611,12 +629,14 @@ export default function InteraksjonerPage() {
       const rendered = replaceFirstName(removeCompanyName(raw), firstName);
       try {
         await navigator.clipboard.writeText(rendered);
+        const item = selectionItem(selected);
+        void logItem("interaksjoner", "copy", item.id, `${item.label} (kundetekst)`);
         showCopySnack("Standardtekst kopiert");
       } catch {
         // ignore
       }
     },
-    [showCopySnack, firstName]
+    [showCopySnack, firstName, selected]
   );
 
   const handleGenerateAi = React.useCallback(async () => {

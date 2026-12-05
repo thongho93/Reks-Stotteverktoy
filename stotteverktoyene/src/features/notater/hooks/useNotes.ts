@@ -10,8 +10,10 @@ import {
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
 import { db } from "../../../firebase/firebase";
 import { NOTE_ALLOWED_STYLE_PROPS, sanitizeRichHtml } from "../../../shared/lib/richText";
+import { buildMockNotes } from "../devMockNotes";
 import type { Note, NoteDraft } from "../types";
 import {
   TRASH_RETENTION_MS,
@@ -62,6 +64,8 @@ export function isDraftEmpty(draft: NoteDraft): boolean {
 export type UseNotes = ReturnType<typeof useNotes>;
 
 export function useNotes(uid: string | undefined) {
+  // Kun dev: fake admin uten Firebase-bruker får mock-notater som bare lever i lokal state.
+  const mock = DEV_ADMIN && !uid;
   const [notes, setNotes] = React.useState<Note[]>([]);
   const [trash, setTrash] = React.useState<Note[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -100,8 +104,9 @@ export function useNotes(uid: string | undefined) {
 
     async function load() {
       if (!uid) {
-        commit([]);
-        commitTrash([]);
+        const seed = mock ? buildMockNotes() : { notes: [], trash: [] };
+        commit(seed.notes);
+        commitTrash(seed.trash);
         setLoading(false);
         return;
       }
@@ -194,13 +199,13 @@ export function useNotes(uid: string | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [uid, commit, commitTrash]);
+  }, [uid, mock, commit, commitTrash]);
 
   // --- Flytt til / hent fra «Slettede notater» -------------------------------
   /** Flytter notater til papirkurven (myk sletting). Returnerer de som faktisk ble flyttet. */
   const moveToTrash = React.useCallback(
     async (ids: string[]): Promise<{ note: Note; index: number }[]> => {
-      if (!uid || ids.length === 0) return [];
+      if ((!uid && !mock) || ids.length === 0) return [];
       const active = notesRef.current;
       const targets = ids
         .map((id) => ({ note: active.find((n) => n.id === id), index: active.findIndex((n) => n.id === id) }))
@@ -210,7 +215,7 @@ export function useNotes(uid: string | undefined) {
       const deletedAtMs = Date.now();
       const results = await Promise.all(
         targets.map((t) =>
-          setDoc(
+          (mock || !uid ? Promise.resolve() : setDoc(
             doc(db, "users", uid, "privateNotes", t.note.id),
             {
               deletedAt: deletedAtMs,
@@ -218,7 +223,7 @@ export function useNotes(uid: string | undefined) {
               ...(t.note.deleteOn !== null ? { deleteOn: null } : {}),
             },
             { merge: true },
-          ).then(
+          )).then(
             () => true,
             (err) => {
               setError(mapFirebaseError(err, "Sletting feilet. Prøv igjen."));
@@ -244,17 +249,17 @@ export function useNotes(uid: string | undefined) {
       }
       return moved;
     },
-    [uid, commit, commitTrash, persistOrder],
+    [uid, mock, commit, commitTrash, persistOrder],
   );
 
   /** Gjenoppretter et notat fra papirkurven til gitt posisjon i listen. */
   const restoreFromTrash = React.useCallback(
     async (id: string, index = 0): Promise<boolean> => {
-      if (!uid) return false;
+      if (!uid && !mock) return false;
       const note = trashRef.current.find((n) => n.id === id);
       if (!note) return false;
       try {
-        await setDoc(doc(db, "users", uid, "privateNotes", id), { deletedAt: null }, { merge: true });
+        if (uid) await setDoc(doc(db, "users", uid, "privateNotes", id), { deletedAt: null }, { merge: true });
       } catch (err) {
         setError(mapFirebaseError(err, "Kunne ikke gjenopprette notatet."));
         return false;
@@ -271,16 +276,16 @@ export function useNotes(uid: string | undefined) {
       }
       return true;
     },
-    [uid, commit, commitTrash, persistOrder],
+    [uid, mock, commit, commitTrash, persistOrder],
   );
 
   /** Sletter notater for godt (kan ikke angres). */
   const deletePermanently = React.useCallback(
     async (ids: string[]): Promise<number> => {
-      if (!uid || ids.length === 0) return 0;
+      if ((!uid && !mock) || ids.length === 0) return 0;
       const results = await Promise.all(
         ids.map((id) =>
-          deleteDoc(doc(db, "users", uid, "privateNotes", id)).then(
+          (uid ? deleteDoc(doc(db, "users", uid, "privateNotes", id)) : Promise.resolve()).then(
             () => id,
             (err) => {
               setError(mapFirebaseError(err, "Sletting feilet. Prøv igjen."));
@@ -293,7 +298,7 @@ export function useNotes(uid: string | undefined) {
       if (removed.size > 0) commitTrash(trashRef.current.filter((n) => !removed.has(n.id)));
       return removed.size;
     },
-    [uid, commitTrash],
+    [uid, mock, commitTrash],
   );
 
   const emptyTrash = React.useCallback(
@@ -330,13 +335,13 @@ export function useNotes(uid: string | undefined) {
   // --- Opprett --------------------------------------------------------------
   const createNote = React.useCallback(
     async (draft: NoteDraft): Promise<Note | null> => {
-      if (!uid) return null;
+      if (!uid && !mock) return null;
       if (isDraftEmpty(draft)) return null;
       const fields = toStoredFields(draft);
       setSaving(true);
       setError(null);
       try {
-        const ref = await addDoc(collection(db, "users", uid, "privateNotes"), {
+        const ref = uid ? await addDoc(collection(db, "users", uid, "privateNotes"), {
           title: fields.title,
           content: fields.content,
           noteMode: fields.mode,
@@ -349,7 +354,7 @@ export function useNotes(uid: string | undefined) {
           ...(fields.deleteOn !== null ? { deleteOn: fields.deleteOn } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }) : { id: `mock-note-${Date.now()}` };
         const created: Note = { id: ref.id, ...fields, updatedAtMs: Date.now(), deletedAtMs: null };
         const next = [created, ...notesRef.current];
         commit(next);
@@ -362,13 +367,13 @@ export function useNotes(uid: string | undefined) {
         setSaving(false);
       }
     },
-    [uid, commit, persistOrder],
+    [uid, mock, commit, persistOrder],
   );
 
   // --- Oppdater -------------------------------------------------------------
   const updateNote = React.useCallback(
     async (id: string, patch: Partial<NoteDraft>): Promise<boolean> => {
-      if (!uid) return false;
+      if (!uid && !mock) return false;
       const current = notesRef.current.find((n) => n.id === id);
       if (!current) return false;
 
@@ -402,7 +407,7 @@ export function useNotes(uid: string | undefined) {
       commit(previous.map((n) => (n.id === id ? { ...n, ...fields, updatedAtMs: Date.now() } : n)));
       setSaving(true);
       try {
-        await setDoc(
+        if (uid) await setDoc(
           doc(db, "users", uid, "privateNotes", id),
           {
             title: fields.title,
@@ -427,7 +432,7 @@ export function useNotes(uid: string | undefined) {
         setSaving(false);
       }
     },
-    [uid, commit],
+    [uid, mock, commit],
   );
 
   // --- Slett (til papirkurven) / angre ---------------------------------------
