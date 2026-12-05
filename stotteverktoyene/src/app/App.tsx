@@ -7,16 +7,19 @@ import {
   Drawer,
   IconButton,
   ListItemButton,
+  ListItemIcon,
+  Menu,
+  MenuItem,
   Paper,
   Popper,
   Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha, type Theme } from "@mui/material/styles";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import AppUpdater from "./AppUpdater";
 import { RequireAuth } from "./auth/RequireAuth";
-import { logUsage, type UsagePage } from "../shared/services/usage";
+import { installCopyTracking, logUsage, type UsagePage } from "../shared/services/usage";
 import { useAuthUser } from "./auth/useAuthUser";
 import { GlobalSearch } from "../features/commandpalette/GlobalSearch";
 import { useGlobalSearchHotkey } from "../features/commandpalette/useGlobalSearchHotkey";
@@ -55,7 +58,23 @@ import {
   useFagligDocTitles,
   type FagligDocTitle,
 } from "../features/produktograd/fagligTabs";
-import { NavigationGuardProvider, useGuardedNavigate } from "../shared/hooks/useNavigationGuard";
+import {
+  NavigationGuardProvider,
+  useGuardedNavigate,
+  useNavigationGuard,
+} from "../shared/hooks/useNavigationGuard";
+import { SplitDivider, SplitPane } from "./splitView";
+import {
+  isSplitEmbedded,
+  SPLIT_PATH_MESSAGE,
+  useSplitView,
+} from "./useSplitView";
+import VerticalSplitRoundedIcon from "@mui/icons-material/VerticalSplitRounded";
+import HorizontalSplitRoundedIcon from "@mui/icons-material/HorizontalSplitRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import SwapHorizRoundedIcon from "@mui/icons-material/SwapHorizRounded";
+import SwapVertRoundedIcon from "@mui/icons-material/SwapVertRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 
 
 const HomePage = React.lazy(() => import("./HomePage"));
@@ -238,7 +257,38 @@ function RouteLoader() {
   );
 }
 
-function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+type SplitMenuProps = {
+  stacked: boolean;
+  /** Vinduet er høyt nok til å legge sidene over hverandre. */
+  canStack: boolean;
+  onToggleStacked: () => void;
+  onSwap: () => void;
+  onCloseFirst: () => void;
+  onCloseSecond: () => void;
+};
+
+type SidebarSplitProps = {
+  /** Skjermen er bred nok til delt visning. */
+  available: boolean;
+  /** Delt visning er på akkurat nå. */
+  active: boolean;
+  /** Slår delt visning på eller av. Når den er på, åpner ikonet menyen i stedet (hvis `menu` finnes). */
+  onToggle: () => void;
+  /** Åpne en side i panelet. */
+  onOpen: (path: string) => void;
+  /** Valgene i menyen på ikonet. Panelet selv har ingen. */
+  menu?: SplitMenuProps;
+};
+
+function Sidebar({
+  collapsed,
+  onToggle,
+  split,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  split: SidebarSplitProps;
+}) {
   const { user, isOwner, isAdmin, isRekspert, role } = useAuthUser();
   const fagligDocs = useFagligDocTitles(user?.uid);
   const mainItems = MAIN_ITEMS.map((item) =>
@@ -253,6 +303,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const navigate = useGuardedNavigate();
   const location = useLocation();
   const [currentWeekNumber, setCurrentWeekNumber] = React.useState(() => getIsoWeekNumber(new Date()));
+  const [splitMenuAnchor, setSplitMenuAnchor] = React.useState<HTMLElement | null>(null);
 
   // Keep the week number current while the app stays open: recompute at every local
   // midnight (it rolls over to the new ISO week at Monday 00:00), and also when the tab
@@ -356,7 +407,13 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const iconColor = (theme: Theme, item: SidebarItem) =>
     theme.palette.mode === "dark" ? item.color : item.strong;
 
-  const goTo = (item: SidebarItem) => {
+  const goTo = (item: SidebarItem, e?: React.MouseEvent) => {
+    // Ctrl- eller Cmd-klikk åpner siden i høyre panel når delt visning er tilgjengelig.
+    if (e && (e.ctrlKey || e.metaKey) && split.available) {
+      logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+      split.onOpen(item.path);
+      return;
+    }
     logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
     navigate(item.path);
     setFlyout(null);
@@ -472,12 +529,18 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         <Box
           onMouseEnter={hasFlyout ? (e) => openFlyout(item.path, e.currentTarget) : undefined}
           onMouseLeave={hasFlyout ? scheduleFlyoutClose : undefined}
-          sx={{ position: "relative", px: collapsed ? 0 : 1.5, display: "flex", justifyContent: "center" }}
+          sx={{
+            position: "relative",
+            px: collapsed ? 0 : 1.5,
+            display: "flex",
+            justifyContent: "center",
+            "&:hover .split-open": { opacity: 1 },
+          }}
         >
           <Tooltip title={collapsed && !hasFlyout ? item.label : ""} placement="right">
             <ListItemButton
               selected={selected}
-              onClick={() => goTo(item)}
+              onClick={(e) => goTo(item, e)}
               aria-label={collapsed ? item.label : undefined}
               aria-current={selected ? "page" : undefined}
               sx={(theme) =>
@@ -558,6 +621,31 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             >
               {open ? <ChevronUpIcon sx={{ fontSize: 18 }} /> : <ChevronDownIcon sx={{ fontSize: 18 }} />}
             </IconButton>
+          )}
+          {split.available && !collapsed && (
+            <Tooltip title="Åpne i delt visning til høyre" placement="top">
+              <IconButton
+                size="small"
+                className="split-open"
+                aria-label={`Åpne ${item.label} i delt visning`}
+                onClick={() => {
+                  logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+                  split.onOpen(item.path);
+                }}
+                sx={{
+                  position: "absolute",
+                  right: hasSub ? 52 : 20,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "text.secondary",
+                  opacity: 0,
+                  transition: "opacity 120ms ease",
+                  "&:focus-visible": { opacity: 1 },
+                }}
+              >
+                <OpenInNewRoundedIcon sx={{ fontSize: 16, transform: "scaleX(-1)" }} />
+              </IconButton>
+            </Tooltip>
           )}
           {renderFlyout(item)}
         </Box>
@@ -790,28 +878,96 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             </Typography>
           </Box>
         </Tooltip>
+        {split.available && (
+          <>
+            <Tooltip
+              title={
+                split.active && split.menu
+                  ? "Delt visning: valg"
+                  : "Delt visning: to sider side om side (Ctrl-klikk på en meny åpner den til høyre)"
+              }
+              placement={collapsed ? "right" : "top"}
+            >
+              <IconButton
+                onClick={(e) => {
+                  if (split.active && split.menu) setSplitMenuAnchor(e.currentTarget);
+                  else split.onToggle();
+                }}
+                aria-label={split.active ? "Valg for delt visning" : "Åpne delt visning"}
+                aria-haspopup={split.active && split.menu ? "menu" : undefined}
+                aria-expanded={split.active && split.menu ? Boolean(splitMenuAnchor) : undefined}
+                aria-pressed={split.menu ? undefined : split.active}
+                sx={(theme) => ({
+                  color: split.active ? theme.palette.primary.main : "text.secondary",
+                  backgroundColor: split.active ? alpha(theme.palette.primary.main, 0.14) : "transparent",
+                })}
+              >
+                <VerticalSplitRoundedIcon />
+              </IconButton>
+            </Tooltip>
+            {split.menu && (
+              <Menu
+                anchorEl={splitMenuAnchor}
+                open={Boolean(splitMenuAnchor) && split.active}
+                onClose={() => setSplitMenuAnchor(null)}
+                anchorOrigin={{ vertical: "top", horizontal: "right" }}
+                transformOrigin={{ vertical: "bottom", horizontal: "left" }}
+              >
+                {(() => {
+                  const menu = split.menu;
+                  const run = (fn: () => void) => () => {
+                    setSplitMenuAnchor(null);
+                    fn();
+                  };
+                  const first = menu.stacked ? "øverste" : "venstre";
+                  const second = menu.stacked ? "nederste" : "høyre";
+                  return [
+                    <MenuItem key="close-first" onClick={run(menu.onCloseFirst)}>
+                      <ListItemIcon>
+                        <CloseRoundedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Lukk {first} visning
+                    </MenuItem>,
+                    <MenuItem key="close-second" onClick={run(menu.onCloseSecond)}>
+                      <ListItemIcon>
+                        <CloseRoundedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Lukk {second} visning
+                    </MenuItem>,
+                    <Divider key="d2" />,
+                    <MenuItem key="stack" disabled={!menu.stacked && !menu.canStack} onClick={run(menu.onToggleStacked)}>
+                      <ListItemIcon>
+                        {menu.stacked ? (
+                          <VerticalSplitRoundedIcon fontSize="small" />
+                        ) : (
+                          <HorizontalSplitRoundedIcon fontSize="small" />
+                        )}
+                      </ListItemIcon>
+                      {menu.stacked ? "Vis side om side" : "Vis stablet"}
+                    </MenuItem>,
+                    <MenuItem key="swap" onClick={run(menu.onSwap)}>
+                      <ListItemIcon>
+                        {menu.stacked ? <SwapVertRoundedIcon fontSize="small" /> : <SwapHorizRoundedIcon fontSize="small" />}
+                      </ListItemIcon>
+                      Vend om visninger
+                    </MenuItem>,
+                  ];
+                })()}
+              </Menu>
+            )}
+          </>
+        )}
         <ProfileMenu />
       </Box>
     </Drawer>
   );
 }
 
-function Layout() {
-  const [collapsed, setCollapsed] = React.useState<boolean>(() => {
-    const stored = localStorage.getItem("sidebar-collapsed");
-    return stored === "true";
-  });
-  React.useEffect(() => {
-    localStorage.setItem("sidebar-collapsed", String(collapsed));
-  }, [collapsed]);
-
+/** Anbrudd holdes montert når det først er åpnet, så skjemaet ikke laster på nytt ved sidebytte. */
+function useAnbruddMount() {
   const location = useLocation();
   const isAnbruddRoute = location.pathname === "/anbrudd" || location.pathname === "/produktskjema";
   const [keepAnbruddMounted, setKeepAnbruddMounted] = React.useState(isAnbruddRoute);
-
-  React.useEffect(() => {
-    logUsage("app_open");
-  }, []);
 
   React.useEffect(() => {
     warmConnection(ANBRUDD_FORM_URL);
@@ -829,68 +985,233 @@ function Layout() {
     }
   }, [isAnbruddRoute]);
 
+  return { isAnbruddRoute, keepAnbruddMounted };
+}
+
+/** Sidene i hovedflaten. */
+function MainContent({
+  isAnbruddRoute,
+  keepAnbruddMounted,
+}: {
+  isAnbruddRoute: boolean;
+  keepAnbruddMounted: boolean;
+}) {
+  return (
+    <>
+      {keepAnbruddMounted && (
+        <Box sx={{ display: isAnbruddRoute ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, mx: -2, my: -2, p: 0 }}>
+          <Suspense fallback={<RouteLoader />}>
+            <AndbruddPage />
+          </Suspense>
+        </Box>
+      )}
+
+      <Box sx={{ display: isAnbruddRoute ? "none" : "block", flex: 1, overflowY: "auto" }}>
+        <Suspense fallback={<RouteLoader />}>
+          <AppRoutes />
+        </Suspense>
+      </Box>
+    </>
+  );
+}
+
+function Layout() {
+  return isSplitEmbedded() ? <EmbeddedLayout /> : <FullLayout />;
+}
+
+/** Panelet kan ikke åpne en ny delt visning inni seg selv. */
+const NO_SPLIT: SidebarSplitProps = { available: false, active: false, onToggle: () => {}, onOpen: () => {} };
+
+/** Høyre panel i delt visning: samme sider og egen meny. Melder fra til hovedvinduet hvilken side den står på. */
+function EmbeddedLayout() {
+  const location = useLocation();
+  const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
   const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
+  // Egen tilstand, ikke lagret: hovedvinduets valg av smal/bred meny skal ikke påvirkes.
+  const [collapsed, setCollapsed] = React.useState(true);
+
+  React.useEffect(() => {
+    installCopyTracking();
+  }, []);
+
+  // Fortell hovedvinduet hvor vi er, så valget huskes.
+  React.useEffect(() => {
+    window.parent.postMessage(
+      { type: SPLIT_PATH_MESSAGE, path: `${location.pathname}${location.search}` },
+      window.location.origin
+    );
+  }, [location.pathname, location.search]);
 
   return (
     <NavigationGuardProvider>
       <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
         <GlobalSearch open={searchOpen} onClose={closeSearch} />
-        <Suspense fallback={null}>
-          <FeedbackLauncher />
-          <NoteReminderLauncher />
-        </Suspense>
-        <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
-        <Box component="main" sx={{ flex: 1, p: 2, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          {keepAnbruddMounted && (
-            <Box sx={{ display: isAnbruddRoute ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0, mx: -2, my: -2, p: 0 }}>
-              <Suspense fallback={<RouteLoader />}>
-                <AndbruddPage />
-              </Suspense>
-            </Box>
-          )}
-
-          <Box sx={{ display: isAnbruddRoute ? "none" : "block", flex: 1, overflowY: "auto" }}>
-            <Suspense fallback={<RouteLoader />}>
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/omeq" element={<OMEQPage />} />
-                <Route path="/lagerbeholdning" element={<LagerbeholdningPage />} />
-                <Route path="/standardtekster" element={<StandardTekstPage />} />
-                <Route path="/interaksjoner" element={<InteraksjonerPage />} />
-                <Route path="/produkt-og-rad" element={<ProduktOgRadPage />} />
-                <Route path="/profil" element={<ProfilePage />} />
-                <Route path="/statistikk" element={<StatistikkPage />} />
-                <Route path="/produktskjema" element={<Navigate to="/anbrudd" replace />} />
-                <Route path="/anbrudd" element={null} />
-                <Route path="/tilbakemelding" element={<NotesPage />} />
-                <Route path="/innspill" element={<InnspillPage />} />
-                <Route path="/hva-er-nytt" element={<HvaErNyttPage />} />
-                <Route element={<RequireRekspert />}>
-                  <Route path="/rekspert" element={<RekspertPage />} />
-                </Route>
-                <Route element={<RequireAdmin />}>
-                  <Route
-                    path="/rekspert/tekststatistikk"
-                    element={<StandardtekstStatistikkPage />}
-                  />
-                </Route>
-                <Route element={<RequireOwner />}>
-                  <Route path="/rekspert/feedbacks" element={<FeedbackPage />} />
-                </Route>
-                <Route path="*" element={<Navigate to="/omeq" replace />} />
-              </Routes>
-            </Suspense>
-          </Box>
+        {/* Panelet har sin egen meny som styrer siden i panelet. Den starter smal for å spare plass. */}
+        <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} split={NO_SPLIT} />
+        <Box component="main" sx={{ flex: 1, minWidth: 0, p: 2, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+          <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
         </Box>
       </Box>
     </NavigationGuardProvider>
   );
 }
 
+function FullLayout() {
+  return (
+    <NavigationGuardProvider>
+      <FullLayoutBody />
+    </NavigationGuardProvider>
+  );
+}
+
+function FullLayoutBody() {
+  const [collapsed, setCollapsed] = React.useState<boolean>(() => {
+    const stored = localStorage.getItem("sidebar-collapsed");
+    return stored === "true";
+  });
+  React.useEffect(() => {
+    localStorage.setItem("sidebar-collapsed", String(collapsed));
+  }, [collapsed]);
+
+  const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
+
+  React.useEffect(() => {
+    logUsage("app_open");
+    installCopyTracking();
+  }, []);
+
+  const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
+
+  // Delt visning: hovedsiden og en ekstra side i en egen kopi av appen, side om side eller stablet.
+  const split = useSplitView();
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const { getGuard } = useNavigationGuard();
+
+  // Siden i panelet blir hovedside, og panelet lukkes. Har hovedsiden ulagrede endringer, viser den
+  // sin egen dialog i stedet, og da blir alt som det var.
+  const promotePane = () => {
+    if (getGuard()?.(split.path)) return;
+    navigate(split.path);
+    split.closeAndReset();
+  };
+  // «Første» er den siden som ligger først (til venstre, eller øverst når stablet).
+  const closeFirst = split.swapped ? split.closeAndReset : promotePane;
+  const closeSecond = split.swapped ? promotePane : split.closeAndReset;
+
+  return (
+    <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
+      <GlobalSearch open={searchOpen} onClose={closeSearch} />
+      <Suspense fallback={null}>
+        <FeedbackLauncher />
+        <NoteReminderLauncher />
+      </Suspense>
+      <Sidebar
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((v) => !v)}
+        split={{
+          available: split.available,
+          active: split.active,
+          onToggle: split.toggle,
+          onOpen: split.openWith,
+          menu: {
+            stacked: split.stacked,
+            canStack: split.canStack,
+            onToggleStacked: split.toggleStacked,
+            onSwap: split.swap,
+            onCloseFirst: closeFirst,
+            onCloseSecond: closeSecond,
+          },
+        }}
+      />
+      <Box
+        ref={contentRef}
+        sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: split.stacked ? "column" : "row" }}
+      >
+        <Box
+          component="main"
+          sx={{
+            order: split.swapped ? 2 : 0,
+            flex: split.active ? `0 0 calc(${split.ratio * 100}% - 5px)` : 1,
+            minWidth: 0,
+            minHeight: 0,
+            p: 2,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
+        </Box>
+
+        {split.active && (
+          <>
+            <SplitDivider
+              containerRef={contentRef}
+              ratio={split.ratio}
+              onRatioChange={split.setRatio}
+              stacked={split.stacked}
+              reversed={split.swapped}
+              order={1}
+            />
+            <Box
+              component="section"
+              aria-label="Delt visning"
+              sx={{
+                order: split.swapped ? 0 : 2,
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+              }}
+            >
+              <SplitPane key={split.openCount} entryPath={split.entryPath} onPathChange={split.setPath} />
+            </Box>
+          </>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
+/** Alle sidene. */
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<HomePage />} />
+      <Route path="/omeq" element={<OMEQPage />} />
+      <Route path="/lagerbeholdning" element={<LagerbeholdningPage />} />
+      <Route path="/standardtekster" element={<StandardTekstPage />} />
+      <Route path="/interaksjoner" element={<InteraksjonerPage />} />
+      <Route path="/produkt-og-rad" element={<ProduktOgRadPage />} />
+      <Route path="/profil" element={<ProfilePage />} />
+      <Route path="/statistikk" element={<StatistikkPage />} />
+      <Route path="/produktskjema" element={<Navigate to="/anbrudd" replace />} />
+      <Route path="/anbrudd" element={null} />
+      <Route path="/tilbakemelding" element={<NotesPage />} />
+      <Route path="/innspill" element={<InnspillPage />} />
+      <Route path="/hva-er-nytt" element={<HvaErNyttPage />} />
+      <Route element={<RequireRekspert />}>
+        <Route path="/rekspert" element={<RekspertPage />} />
+      </Route>
+      <Route element={<RequireAdmin />}>
+        <Route path="/rekspert/tekststatistikk" element={<StandardtekstStatistikkPage />} />
+      </Route>
+      <Route element={<RequireOwner />}>
+        <Route path="/rekspert/feedbacks" element={<FeedbackPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/omeq" replace />} />
+    </Routes>
+  );
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <AppUpdater />
+      {/* Panelet i delt visning er en kopi av appen: oppdatering og dialoger håndteres av hovedvinduet. */}
+      {!isSplitEmbedded() && <AppUpdater />}
       <Suspense fallback={<RouteLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

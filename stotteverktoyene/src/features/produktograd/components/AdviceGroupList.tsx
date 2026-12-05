@@ -4,6 +4,7 @@ import { useTheme } from "@mui/material/styles";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import type { AdviceGroup } from "../data/adviceProducts";
+import { logItem } from "../../../shared/services/usage";
 
 const COLLAPSED_PRODUCT_COUNT = 5;
 const MAX_PRODUCTS_SHOWN = 150;
@@ -169,7 +170,10 @@ export default function AdviceGroupList({ groups, onCopyNumber, onCopyText }: Pr
           return (
             <ButtonBase
               key={group.key}
-              onClick={() => setSelectedKey(group.key)}
+              onClick={() => {
+                setSelectedKey(group.key);
+                void logItem("produktograd", "view", `rad__${group.key}`, group.title);
+              }}
               aria-current={isSelected ? "true" : undefined}
               sx={{
                 display: "flex",
@@ -261,7 +265,10 @@ export default function AdviceGroupList({ groups, onCopyNumber, onCopyText }: Pr
                 clickable
                 icon={<ContentCopyRoundedIcon sx={{ fontSize: "16px !important" }} />}
                 label={selected.atcCode}
-                onClick={() => onCopyNumber(selected.atcCode, "ATC")}
+                onClick={() => {
+                  void logItem("produktograd", "copy", `rad__${selected.key}`, `${selected.title} (ATC)`);
+                  onCopyNumber(selected.atcCode, "ATC");
+                }}
                 aria-label={`Kopier ATC-kode ${selected.atcCode}`}
                 sx={{
                   height: 30,
@@ -319,7 +326,10 @@ export default function AdviceGroupList({ groups, onCopyNumber, onCopyText }: Pr
                 variant="contained"
                 disableElevation
                 startIcon={<ContentCopyRoundedIcon sx={{ fontSize: 18 }} />}
-                onClick={() => onCopyText(adviceAsText(selected.advicePoints), "Råd kopiert")}
+                onClick={() => {
+                  void logItem("produktograd", "copy", `rad__${selected.key}`, `${selected.title} (råd)`);
+                  onCopyText(adviceAsText(selected.advicePoints), "Råd kopiert");
+                }}
                 sx={{
                   textTransform: "none",
                   fontWeight: 700,
@@ -363,7 +373,10 @@ export default function AdviceGroupList({ groups, onCopyNumber, onCopyText }: Pr
                   clickable
                   icon={<ContentCopyRoundedIcon />}
                   label={`Vnr ${product.farmaloggNumber || "-"}`}
-                  onClick={() => onCopyNumber(product.farmaloggNumber, "Vnr")}
+                  onClick={() => {
+                    void logItem("produktograd", "copy", `produkt__${product.id}`, product.name);
+                    onCopyNumber(product.farmaloggNumber, "Vnr");
+                  }}
                   aria-label={`Kopier varenummer ${product.farmaloggNumber}`}
                   disabled={!product.farmaloggNumber}
                   sx={{ ...copyChipSx, minWidth: 136 }}
@@ -372,7 +385,10 @@ export default function AdviceGroupList({ groups, onCopyNumber, onCopyText }: Pr
                   clickable
                   icon={<ContentCopyRoundedIcon />}
                   label={`SKU ${product.sku || "-"}`}
-                  onClick={() => onCopyNumber(product.sku, "SKU")}
+                  onClick={() => {
+                    void logItem("produktograd", "copy", `produkt__${product.id}`, product.name);
+                    onCopyNumber(product.sku, "SKU");
+                  }}
                   aria-label={`Kopier SKU ${product.sku}`}
                   disabled={!product.sku}
                   sx={{ ...copyChipSx, minWidth: 156 }}

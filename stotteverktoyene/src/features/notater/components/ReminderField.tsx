@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Box, Button, Chip, Popover, TextField, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import CalendarMonth from "../../../shared/components/CalendarMonth";
+import { parseKey, startOfDay, toKey } from "../../../shared/lib/calendarDates";
 import AlarmAddRoundedIcon from "@mui/icons-material/AlarmAddRounded";
 import AlarmRoundedIcon from "@mui/icons-material/AlarmRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
@@ -22,6 +24,7 @@ type ReminderFieldProps = {
 export function ReminderField({ value, onChange }: ReminderFieldProps) {
   const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
   const [input, setInput] = React.useState("");
+  const [viewMonth, setViewMonth] = React.useState(() => new Date());
   const [error, setError] = React.useState<string | null>(null);
   const [permission, setPermission] = React.useState(getNotificationPermission);
   const [now, setNow] = React.useState(() => Date.now());
@@ -37,6 +40,8 @@ export function ReminderField({ value, onChange }: ReminderFieldProps) {
     // Standard: akkurat nå (dagens dato og klokkeslett), eller gjeldende frist hvis den er satt.
     const initial = value ?? current;
     setInput(toDateTimeLocalValue(initial));
+    const initialDate = new Date(initial);
+    setViewMonth(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
     setError(null);
     setPermission(getNotificationPermission());
     setAnchor(el);
@@ -50,8 +55,13 @@ export function ReminderField({ value, onChange }: ReminderFieldProps) {
     void requestNotificationPermission().then(setPermission);
   };
 
+  // «input» er «yyyy-mm-ddThh:mm». Kalenderen styrer datoen, tidsfeltet klokkeslettet.
+  const datePart = input.slice(0, 10);
+  const timePart = input.slice(11, 16);
+  const todayKey = toKey(startOfDay(new Date(now)));
+
   const save = () => {
-    const ms = fromDateTimeLocalValue(input);
+    const ms = fromDateTimeLocalValue(datePart && timePart ? `${datePart}T${timePart}` : "");
     if (ms === null) {
       setError("Velg dato og klokkeslett");
       return;
@@ -118,16 +128,28 @@ export function ReminderField({ value, onChange }: ReminderFieldProps) {
             <Chip key={preset.label} label={preset.label} size="small" variant="outlined" onClick={() => commit(preset.at)} />
           ))}
         </Box>
+        <CalendarMonth
+          month={viewMonth}
+          onMonthChange={setViewMonth}
+          rangeStart={parseKey(datePart) ? datePart : ""}
+          rangeEnd={parseKey(datePart) ? datePart : ""}
+          minKey={todayKey}
+          onPick={(key) => {
+            setInput(`${key}T${timePart || "09:00"}`);
+            setError(null);
+          }}
+        />
         <TextField
           fullWidth
           size="small"
-          type="datetime-local"
-          label="Dato og klokkeslett"
-          value={input}
+          type="time"
+          label="Klokkeslett"
+          value={timePart}
           error={Boolean(error)}
           helperText={error ?? undefined}
+          sx={{ mt: 1.5 }}
           onChange={(e) => {
-            setInput(e.target.value);
+            setInput(`${datePart || todayKey}T${e.target.value}`);
             setError(null);
           }}
           onKeyDown={(e) => {

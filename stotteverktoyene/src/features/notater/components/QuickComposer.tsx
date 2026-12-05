@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Box, Button, Dialog, DialogContent, IconButton, Paper, Tooltip, Typography, useMediaQuery } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogContent, IconButton, Paper, Snackbar, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import ChecklistRoundedIcon from "@mui/icons-material/ChecklistRounded";
@@ -59,6 +59,23 @@ export const QuickComposer = React.forwardRef<QuickComposerHandle, QuickComposer
     setExpanded(false);
     setDraft(EMPTY_DRAFT);
   }, []);
+
+  // «Forkast» med angremulighet: et notat med innhold kan hentes tilbake i noen sekunder.
+  const [discarded, setDiscarded] = React.useState<NoteDraft | null>(null);
+  const discard = React.useCallback(() => {
+    const current = draftRef.current;
+    close();
+    if (!isDraftEmpty(current)) setDiscarded(current);
+  }, [close]);
+  const undoDiscard = React.useCallback(() => {
+    if (!discarded) return;
+    draftRef.current = discarded;
+    setDraft(discarded);
+    setSession((s) => s + 1);
+    setExpanded(true);
+    onOpen?.();
+    setDiscarded(null);
+  }, [discarded, onOpen]);
 
   const saveAndClose = React.useCallback(async () => {
     if (submittingRef.current) return;
@@ -171,8 +188,8 @@ export const QuickComposer = React.forwardRef<QuickComposerHandle, QuickComposer
             minContentHeight={fullScreen ? 240 : 160}
             tagSuggestions={tagSuggestions}
             titleTrailing={
-              <Tooltip title="Lukk og lagre (Esc)">
-                <IconButton size="small" aria-label="Lukk og lagre" onClick={() => void saveAndClose()} sx={{ flexShrink: 0 }}>
+              <Tooltip title="Lagre og lukk (Esc)">
+                <IconButton size="small" aria-label="Lagre og lukk" onClick={() => void saveAndClose()} sx={{ flexShrink: 0 }}>
                   <CloseRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
@@ -182,12 +199,12 @@ export const QuickComposer = React.forwardRef<QuickComposerHandle, QuickComposer
           />
         </DialogContent>
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 2.5, py: 1.5 }}>
-          <Tooltip title="Forkast notatet">
+          <Tooltip title="Slett utkastet uten å lagre">
             <Button
               size="small"
               color="inherit"
               startIcon={<DeleteOutlineRoundedIcon />}
-              onClick={close}
+              onClick={discard}
               sx={{ textTransform: "none", color: "text.secondary", borderRadius: 2 }}
             >
               Forkast
@@ -195,7 +212,7 @@ export const QuickComposer = React.forwardRef<QuickComposerHandle, QuickComposer
           </Tooltip>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: { xs: "none", sm: "block" } }}>
-              Ctrl + Enter lagrer
+              Esc eller Ctrl + Enter lagrer
             </Typography>
             <Button
               variant="contained"
@@ -209,6 +226,26 @@ export const QuickComposer = React.forwardRef<QuickComposerHandle, QuickComposer
           </Box>
         </Box>
       </Dialog>
+      <Snackbar
+        open={discarded !== null}
+        autoHideDuration={6000}
+        onClose={(_, reason) => {
+          if (reason !== "clickaway") setDiscarded(null);
+        }}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert
+          severity="info"
+          variant="filled"
+          action={
+            <Button color="inherit" size="small" sx={{ fontWeight: 700 }} onClick={undoDiscard}>
+              Angre
+            </Button>
+          }
+        >
+          Notatet ble forkastet
+        </Alert>
+      </Snackbar>
     </>
   );
 });

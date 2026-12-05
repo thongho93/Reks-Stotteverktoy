@@ -76,6 +76,7 @@ import {
 import { useVnrAutoPaste } from "../../../shared/hooks/useVnrAutoPaste";
 import { useAutoVnrPreference } from "../../../shared/hooks/useAutoVnrPreference";
 import { loadMedicationItems } from "../../fest/components/MedicationSearch";
+import { logAction, logItem } from "../../../shared/services/usage";
 import {
   deriveFormuleringBase,
   formatPreparatForTemplate,
@@ -686,6 +687,8 @@ export default function LagerbeholdningPage() {
       }
 
       setOpeningStandardtekstKey(null);
+      // Bare malens tittel logges, aldri legemiddelnavn eller tall fra listen.
+      void logItem("lagerbeholdning", "view", `standardtekst_${templateTitle}`, `Standardtekst fra lager: ${templateTitle}`);
       navigate("/standardtekster", { state: { lagerPrefill: payload } });
     },
     [navigate],
@@ -737,6 +740,18 @@ export default function LagerbeholdningPage() {
   const dark = baseTheme.palette.mode === "dark";
   const harInput = input.trim().length > 0;
   const harResultat = visning.length > 0;
+
+  // Teller hver gang en lagerliste blir analysert (uten å logge innholdet).
+  const harLoggetAnalyseRef = useRef(false);
+  useEffect(() => {
+    if (!harResultat) {
+      harLoggetAnalyseRef.current = false;
+      return;
+    }
+    if (harLoggetAnalyseRef.current) return;
+    harLoggetAnalyseRef.current = true;
+    void logAction("lagerbeholdning", "analyse");
+  }, [harResultat]);
 
   const doseSuffix = (b: VareBeregning, periode: PeriodeValue): string => {
     const enhet = b.erFlytende && (doseEnhetByVare[b.key] ?? "ml") === "mg" ? "mg" : b.enhet || "enheter";
