@@ -14,15 +14,26 @@ import {
   SPLIT_PATH_MESSAGE,
 } from "./useSplitView";
 
-/** Dra i streken mellom sidene for å endre bredden. Piltaster virker også. */
+/**
+ * Dra i streken mellom sidene for å endre størrelsen. Piltaster virker også.
+ * `stacked`: streken ligger vannrett og styrer høyden. `reversed`: hovedsiden kommer sist.
+ */
 export function SplitDivider({
   containerRef,
   ratio,
   onRatioChange,
+  stacked = false,
+  reversed = false,
+  order,
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
+  /** Andelen hovedsiden har. */
   ratio: number;
   onRatioChange: (ratio: number) => void;
+  stacked?: boolean;
+  reversed?: boolean;
+  /** Plassering mellom sidene når rekkefølgen er byttet (CSS order). */
+  order?: number;
 }) {
   const [dragging, setDragging] = React.useState(false);
 
@@ -34,16 +45,23 @@ export function SplitDivider({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
     const box = containerRef.current?.getBoundingClientRect();
-    if (!box || box.width === 0) return;
-    onRatioChange((e.clientX - box.left) / box.width);
+    if (!box) return;
+    const size = stacked ? box.height : box.width;
+    if (size === 0) return;
+    const pos = ((stacked ? e.clientY - box.top : e.clientX - box.left) / size);
+    onRatioChange(reversed ? 1 - pos : pos);
   };
   const stop = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     setDragging(false);
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowLeft") onRatioChange(ratio - 0.02);
-    else if (e.key === "ArrowRight") onRatioChange(ratio + 0.02);
+    // Piltasten flytter streken. Hovedsiden vokser når streken flyttes mot den andre siden.
+    const toward = stacked ? "ArrowDown" : "ArrowRight";
+    const away = stacked ? "ArrowUp" : "ArrowLeft";
+    const dir = reversed ? -1 : 1;
+    if (e.key === toward) onRatioChange(ratio + 0.02 * dir);
+    else if (e.key === away) onRatioChange(ratio - 0.02 * dir);
     else if (e.key === "Home") onRatioChange(DEFAULT_RATIO);
     else return;
     e.preventDefault();
@@ -52,8 +70,8 @@ export function SplitDivider({
   return (
     <Box
       role="separator"
-      aria-orientation="vertical"
-      aria-label="Endre bredde på de to sidene"
+      aria-orientation={stacked ? "horizontal" : "vertical"}
+      aria-label="Endre størrelsen på de to sidene"
       aria-valuemin={MIN_RATIO * 100}
       aria-valuemax={MAX_RATIO * 100}
       aria-valuenow={Math.round(ratio * 100)}
@@ -65,8 +83,9 @@ export function SplitDivider({
       onDoubleClick={() => onRatioChange(DEFAULT_RATIO)}
       onKeyDown={onKeyDown}
       sx={{
+        order,
         flex: "0 0 10px",
-        cursor: "col-resize",
+        cursor: stacked ? "row-resize" : "col-resize",
         touchAction: "none",
         position: "relative",
         outline: "none",
@@ -74,11 +93,9 @@ export function SplitDivider({
         "&::before": {
           content: '""',
           position: "absolute",
-          top: 0,
-          bottom: 0,
-          left: "50%",
-          width: 2,
-          transform: "translateX(-50%)",
+          ...(stacked
+            ? { left: 0, right: 0, top: "50%", height: 2, transform: "translateY(-50%)" }
+            : { top: 0, bottom: 0, left: "50%", width: 2, transform: "translateX(-50%)" }),
           borderRadius: 1,
           backgroundColor: (theme) =>
             dragging ? theme.palette.primary.main : alpha(theme.palette.text.primary, 0.12),

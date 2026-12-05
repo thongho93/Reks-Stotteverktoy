@@ -48,8 +48,8 @@ function useNavigationGuardContext(): NavigationGuardContextValue {
  * unmount.
  */
 export function useNavigationGuard() {
-  const { setGuard } = useNavigationGuardContext();
-  return { setGuard };
+  const { setGuard, getGuard } = useNavigationGuardContext();
+  return { setGuard, getGuard };
 }
 
 /**

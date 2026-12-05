@@ -7,7 +7,7 @@
       {
         "type": "nytt",
         "title": "Delt visning",
-        "text": "Trykk på delt visning nederst i menyen, eller på pilen ved en meny, for å åpne en ekstra side til høyre. Ctrl-klikk på en meny åpner også den til høyre. Siden til høyre har sin egen meny, og du kan dra i streken mellom sidene for å endre bredden."
+        "text": "Trykk på delt visning nederst i menyen, eller på pilen ved en meny, for å åpne en ekstra side til høyre. Ctrl-klikk på en meny åpner også den til høyre. Siden til høyre har sin egen meny. Når delt visning er på, gir knappen i menyen valg for å lukke en av sidene, legge sidene over hverandre og bytte plass på dem. Dra i streken mellom sidene for å endre størrelsen."
       }
     ]
   },

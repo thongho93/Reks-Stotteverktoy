@@ -14,6 +14,9 @@ export function isSplitEmbedded(): boolean {
 /** Delt visning krever bredde nok til at begge sidene får plass. */
 const SPLIT_MIN_WIDTH = 1100;
 const SPLIT_MEDIA_QUERY = `(min-width:${SPLIT_MIN_WIDTH}px)`;
+/** Stablet krever høyde nok til at begge sidene får plass over hverandre. */
+const STACK_MIN_HEIGHT = 700;
+const STACK_MEDIA_QUERY = `(min-height:${STACK_MIN_HEIGHT}px)`;
 
 const STORAGE_KEY = "splitView.v1";
 export const MIN_RATIO = 0.3;
@@ -24,8 +27,12 @@ type Stored = {
   open: boolean;
   /** Siden i høyre panel, inkludert søkeparametere. */
   path: string;
-  /** Andel av bredden som hovedsiden (venstre) får. */
+  /** Andel av plassen som hovedsiden får (bredde side om side, høyde stablet). */
   ratio: number;
+  /** Sidene ligger over hverandre i stedet for side om side. */
+  stacked: boolean;
+  /** Rekkefølgen er byttet: panelet kommer først (til venstre eller øverst). */
+  swapped: boolean;
 };
 
 const clampRatio = (r: number) => Math.min(MAX_RATIO, Math.max(MIN_RATIO, r));
@@ -39,12 +46,14 @@ function read(): Stored {
         open: parsed.open === true,
         path: typeof parsed.path === "string" && parsed.path.startsWith("/") ? parsed.path : "/",
         ratio: typeof parsed.ratio === "number" ? clampRatio(parsed.ratio) : DEFAULT_RATIO,
+        stacked: parsed.stacked === true,
+        swapped: parsed.swapped === true,
       };
     }
   } catch {
     // Ødelagt lagring: start på nytt.
   }
-  return { open: false, path: "/", ratio: DEFAULT_RATIO };
+  return { open: false, path: "/", ratio: DEFAULT_RATIO, stacked: false, swapped: false };
 }
 
 export function useSplitView() {
@@ -55,6 +64,7 @@ export function useSplitView() {
   const [openCount, setOpenCount] = React.useState(0);
   // Skjermen er bred nok. Under grensen skjules panelet, men valget huskes.
   const wide = useMediaQuery(SPLIT_MEDIA_QUERY);
+  const tall = useMediaQuery(STACK_MEDIA_QUERY);
 
   React.useEffect(() => {
     try {
@@ -80,6 +90,10 @@ export function useSplitView() {
     []
   );
   const setRatio = React.useCallback((ratio: number) => setState((s) => ({ ...s, ratio: clampRatio(ratio) })), []);
+  const toggleStacked = React.useCallback(() => setState((s) => ({ ...s, stacked: !s.stacked })), []);
+  const swap = React.useCallback(() => setState((s) => ({ ...s, swapped: !s.swapped })), []);
+  /** Panelet lukkes og rekkefølgen nullstilles. */
+  const closeAndReset = React.useCallback(() => setState((s) => ({ ...s, open: false, swapped: false })), []);
 
   return {
     /** Panelet er på og skjermen bred nok. */
@@ -88,13 +102,23 @@ export function useSplitView() {
     available: wide,
     open: state.open,
     entryPath,
+    /** Siden panelet står på nå. */
+    path: state.path,
     ratio: state.ratio,
+    /** Over hverandre. Faller tilbake til side om side hvis vinduet er for lavt. */
+    stacked: state.stacked && tall,
+    /** Vinduet er høyt nok til at «stablet» kan velges. */
+    canStack: tall,
+    swapped: state.swapped,
     openCount,
     openWith,
     close,
     toggle,
     setPath,
     setRatio,
+    toggleStacked,
+    swap,
+    closeAndReset,
   };
 }
 
