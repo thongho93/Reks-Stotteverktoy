@@ -1,7 +1,6 @@
 import * as React from "react";
 import { Box, Tab, Tabs, Typography } from "@mui/material";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
-import { pageFrameSx } from "../../app/pageLayout";
 import { NAV_COLORS } from "../../app/navIcons";
 import { AccentSelection } from "../../styles/AccentSelection";
 
@@ -68,9 +67,16 @@ export default function RekspertPage() {
 
 function RekspertContent() {
   const [gid, setGid] = React.useState<string>(SHEETS[0].gid);
+  const [visited, setVisited] = React.useState<ReadonlySet<string>>(() => new Set([SHEETS[0].gid]));
+
+  const selectSheet = (next: string) => {
+    setGid(next);
+    setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  };
 
   return (
-    <Box sx={pageFrameSx}>
+    // Regnearket får hele flaten: ingen maksbredde eller ekstra marg, og det fyller høyden under tittelraden.
+    <Box sx={{ display: "flex", flexDirection: "column", width: "100%", height: "calc(100dvh - 32px)", minHeight: 480 }}>
       <Box
         sx={{
           display: "flex",
@@ -90,7 +96,7 @@ function RekspertContent() {
         {hasSpreadsheet && (
           <Tabs
             value={gid}
-            onChange={(_, next: string) => setGid(next)}
+            onChange={(_, next: string) => selectSheet(next)}
             variant="scrollable"
             scrollButtons="auto"
             aria-label="Ark i regnearket"
@@ -107,10 +113,9 @@ function RekspertContent() {
         <Box
           sx={{
             width: "100%",
-            height: "calc(100dvh - 160px)",
-            minHeight: 420,
-            display: "flex",
-            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+            position: "relative",
             borderRadius: 2,
             overflow: "hidden",
             border: "1px solid",
@@ -118,11 +123,25 @@ function RekspertContent() {
             bgcolor: "background.paper",
           }}
         >
-          <iframe
-            title="Rekspert spreadsheet"
-            src={sheetSrc(SPREADSHEET_IFRAME_SRC as string, gid)}
-            style={{ width: "100%", flex: 1, border: 0 }}
-          />
+          {/* Hvert ark får sin egen iframe som blir stående når du bytter fane, så arket ikke
+              lastes på nytt. De ligger oppå hverandre i full størrelse og skjules med visibility
+              (ikke display: none), ellers får Google Regneark størrelse 0 og viser «Vinduet er for
+              lite». Et ark lastes først første gang du åpner det. */}
+          {SHEETS.filter((sheet) => visited.has(sheet.gid)).map((sheet) => (
+            <iframe
+              key={sheet.gid}
+              title={`Rekspert: ${sheet.label}`}
+              src={sheetSrc(SPREADSHEET_IFRAME_SRC as string, sheet.gid)}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                border: 0,
+                visibility: sheet.gid === gid ? "visible" : "hidden",
+              }}
+            />
+          ))}
         </Box>
       ) : (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>

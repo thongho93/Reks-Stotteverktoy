@@ -40,7 +40,8 @@ export default function FeedbackLauncher() {
   // Eier varsles også om nye innspill og kommentarer fra andre.
   const { unread: ownerUnread } = useOwnerFeedbackAlerts(user?.uid, isOwner && !onFeedbackPage);
 
-  if (onFeedbackPage) return null;
+  // Rekspert-siden bruker hele skjermen til regnearket, så fanen skjules der.
+  if (onFeedbackPage || location.pathname === "/rekspert") return null;
 
   const unreadCount = unread.length + ownerUnread.length;
   const tooltip =
