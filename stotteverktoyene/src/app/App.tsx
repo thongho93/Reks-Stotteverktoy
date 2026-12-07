@@ -1139,6 +1139,9 @@ function FullLayoutBody() {
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
+            // Delt visning: fastplasserte flater på siden (position: fixed), f.eks. bakgrunnen i
+            // Standardtekster, skal holde seg i sin egen kolonne. Uten dette tegnes de over panelet.
+            ...(split.active && { contain: "paint" }),
           }}
         >
           <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
