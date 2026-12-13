@@ -407,14 +407,23 @@ function Sidebar({
   const iconColor = (theme: Theme, item: SidebarItem) =>
     theme.palette.mode === "dark" ? item.color : item.strong;
 
+  // Menyknappene er ekte lenker (<a href>). Ctrl- eller Cmd-klikk lar nettleseren åpne siden i ny
+  // fane, og midtklikk og «Åpne i ny fane» i høyreklikkmenyen virker også. Vanlig klikk
+  // navigerer i appen uten ny sidelasting.
+  const opensInNewTab = (e: React.MouseEvent) => e.ctrlKey || e.metaKey;
+
   const goTo = (item: SidebarItem, e?: React.MouseEvent) => {
-    // Ctrl- eller Cmd-klikk åpner siden i høyre panel når delt visning er tilgjengelig.
-    if (e && (e.ctrlKey || e.metaKey) && split.available) {
+    if (e && opensInNewTab(e)) {
       logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+      return;
+    }
+    e?.preventDefault();
+    logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
+    // Shift-klikk åpner siden i høyre panel når delt visning er tilgjengelig.
+    if (e?.shiftKey && split.available) {
       split.onOpen(item.path);
       return;
     }
-    logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
     navigate(item.path);
     setFlyout(null);
     if (item.subItems) setOpenMenus((open) => ({ ...open, [item.path]: true }));
@@ -479,9 +488,13 @@ function Sidebar({
               return (
                 <ListItemButton
                   key={sub.label}
+                  component="a"
+                  href={`${item.path}${sub.search}`}
                   role="menuitem"
                   selected={subActive}
-                  onClick={() => {
+                  onClick={(e: React.MouseEvent) => {
+                    if (opensInNewTab(e)) return;
+                    e.preventDefault();
                     logUsage("menu_click", { targetPage: pathToUsagePage(item.path) });
                     navigate(`${item.path}${sub.search}`);
                     setFlyout(null);
@@ -539,8 +552,10 @@ function Sidebar({
         >
           <Tooltip title={collapsed && !hasFlyout ? item.label : ""} placement="right">
             <ListItemButton
+              component="a"
+              href={item.path}
               selected={selected}
-              onClick={(e) => goTo(item, e)}
+              onClick={(e: React.MouseEvent) => goTo(item, e)}
               aria-label={collapsed ? item.label : undefined}
               aria-current={selected ? "page" : undefined}
               sx={(theme) =>
@@ -669,8 +684,14 @@ function Sidebar({
                 return (
                   <ListItemButton
                     key={sub.label}
+                    component="a"
+                    href={`${item.path}${sub.search}`}
                     selected={subActive}
-                    onClick={() => navigate(`${item.path}${sub.search}`)}
+                    onClick={(e: React.MouseEvent) => {
+                      if (opensInNewTab(e)) return;
+                      e.preventDefault();
+                      navigate(`${item.path}${sub.search}`);
+                    }}
                     sx={(theme) => ({
                       height: 34,
                       minHeight: 0,
@@ -884,7 +905,7 @@ function Sidebar({
               title={
                 split.active && split.menu
                   ? "Delt visning: valg"
-                  : "Delt visning: to sider side om side (Ctrl-klikk på en meny åpner den til høyre)"
+                  : "Delt visning: to sider side om side (Shift-klikk på en meny åpner den til høyre)"
               }
               placement={collapsed ? "right" : "top"}
             >

@@ -18,6 +18,11 @@
         "type": "forbedret",
         "title": "Raskere å sende innspill",
         "text": "Innspill-fanen husker hvilken side du kom fra, og Enter sender kommentaren. Husk å ikke skrive personnummer eller andre personopplysninger, for innspillene er synlige for alle."
+      },
+      {
+        "type": "forbedret",
+        "title": "Åpne en meny i ny fane",
+        "text": "Hold inne Ctrl (Cmd på Mac) og klikk på en meny for å åpne siden i en ny fane i nettleseren. Midtklikk virker også. Delt visning åpner du nå med Shift-klikk på menyen, eller med pilen ved menyen."
       }
     ]
   },
