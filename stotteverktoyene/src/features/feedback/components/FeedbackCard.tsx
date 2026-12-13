@@ -4,10 +4,6 @@ import {
   Box,
   Button,
   IconButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
   Paper,
   Stack,
   TextField,
@@ -20,7 +16,6 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
-import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
 
@@ -102,7 +97,6 @@ export default function FeedbackCard({
     ? Math.max(item.createdAtMs, item.lastCommentAtMs)
     : Math.max(newIsOwnerActivity ? item.updatedAtMs : 0, item.lastCommentAtMs);
 
-  const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
   const [editing, setEditing] = React.useState(false);
   const [editText, setEditText] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -203,8 +197,6 @@ export default function FeedbackCard({
     }
   };
 
-  const showMenu = canEdit || canDeleteOwn;
-
   return (
     <Paper
       id={`innspill-${item.id}`}
@@ -286,54 +278,10 @@ export default function FeedbackCard({
             ) : (
               <StatusPill status={item.status} />
             )}
-            {showMenu && !viewerIsOwner && (
-              <>
-                <Tooltip title="Flere valg">
-                  <IconButton
-                    aria-label="Flere valg for innspillet ditt"
-                    onClick={(e) => setMenuAnchor(e.currentTarget)}
-                    sx={{ border: 1, borderColor: "divider", borderRadius: 2.5 }}
-                  >
-                    <MoreHorizRoundedIcon />
-                  </IconButton>
-                </Tooltip>
-                <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
-                  {canEdit && (
-                    <MenuItem
-                      onClick={() => {
-                        setMenuAnchor(null);
-                        setError(null);
-                        setEditText(item.message);
-                        setEditing(true);
-                      }}
-                    >
-                      <ListItemIcon>
-                        <EditOutlinedIcon fontSize="small" />
-                      </ListItemIcon>
-                      <ListItemText>Rediger</ListItemText>
-                    </MenuItem>
-                  )}
-                  {canDeleteOwn && (
-                    <MenuItem
-                      onClick={() => {
-                        setMenuAnchor(null);
-                        void remove();
-                      }}
-                      sx={{ color: "error.main" }}
-                    >
-                      <ListItemIcon sx={{ color: "inherit" }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </ListItemIcon>
-                      <ListItemText>Slett</ListItemText>
-                    </MenuItem>
-                  )}
-                </Menu>
-              </>
-            )}
-            {viewerIsOwner && (
-              <Tooltip title="Slett innspill">
+            {(viewerIsOwner || canDeleteOwn) && (
+              <Tooltip title={viewerIsOwner ? "Slett innspill" : "Slett innspillet ditt"}>
                 <IconButton
-                  aria-label="Slett innspill"
+                  aria-label={viewerIsOwner ? "Slett innspill" : "Slett innspillet ditt"}
                   onClick={() => void remove()}
                   sx={{ border: 1, borderColor: "divider", borderRadius: 2.5 }}
                 >
@@ -381,12 +329,37 @@ export default function FeedbackCard({
               </Box>
             ) : (
               <Box>
+                <Box sx={{ position: "relative" }}>
+                {canEdit && !viewerIsOwner && (
+                  <Tooltip title="Rediger innspillet">
+                    <IconButton
+                      size="small"
+                      aria-label="Rediger innspillet"
+                      onClick={() => {
+                        setError(null);
+                        setEditText(item.message);
+                        setEditing(true);
+                      }}
+                      sx={{
+                        position: "absolute",
+                        top: 6,
+                        right: messageOverflows ? 18 : 8,
+                        zIndex: 1,
+                        color: "text.secondary",
+                        "&:hover": { color: "text.primary" },
+                      }}
+                    >
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 <Box
                   ref={messageRef}
                   tabIndex={messageOverflows ? 0 : undefined}
                   aria-label={messageOverflows ? "Innspillstekst, kan scrolles" : undefined}
                   sx={{
-                    px: 2,
+                    pl: 2,
+                    pr: canEdit && !viewerIsOwner ? 6 : 2,
                     py: 1.5,
                     borderRadius: 2.5,
                     bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
@@ -402,6 +375,7 @@ export default function FeedbackCard({
                       </Typography>
                     ) : null}
                   </Typography>
+                </Box>
                 </Box>
                 {messageOverflows && !expanded && (
                   <Button
