@@ -13,6 +13,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
@@ -29,6 +30,9 @@ import type {
   NewFeedbackInput,
 } from "../types";
 import { FEEDBACK_CATEGORIES, FEEDBACK_STATUSES } from "../types";
+
+/** Firestore tillater maks 500 skrivinger i én batch. Litt margin for innspillet selv. */
+const BATCH_LIMIT = 450;
 
 export const FEEDBACKS_COLLECTION = "feedbacks";
 
@@ -143,6 +147,31 @@ export function sortFeedbacks(items: Feedback[]): Feedback[] {
   );
 }
 
+type Actor = { uid: string; name: string };
+
+/** Statushendelse i samtalen. Teksten er en reserve; visningen bruker statusfeltet. */
+function statusEvent(status: FeedbackStatus, owner: Actor) {
+  return {
+    message: `Satte status til ${FEEDBACK_STATUS_LABELS[status]}`,
+    createdByUid: owner.uid,
+    createdByName: owner.name,
+    isOwner: true,
+    kind: "status" as const,
+    status,
+    createdAt: serverTimestamp(),
+  };
+}
+
+function ownerMessage(text: string, owner: Actor) {
+  return {
+    message: text.trim().slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
+    createdByUid: owner.uid,
+    createdByName: owner.name,
+    isOwner: true,
+    createdAt: serverTimestamp(),
+  };
+}
+
 export const feedbackApi = {
   async submit(input: NewFeedbackInput, author: Author): Promise<void> {
     if (isDevMock()) return devMockFeedback.submit(input, author);
@@ -249,16 +278,12 @@ export const feedbackApi = {
     owner: { uid: string; name: string }
   ): Promise<void> {
     if (isDevMock()) return devMockFeedback.changeStatus(id, status, owner);
-    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
-    await addDoc(collection(db, FEEDBACKS_COLLECTION, id, "comments"), {
-      message: `Satte status til ${FEEDBACK_STATUS_LABELS[status]}`,
-      createdByUid: owner.uid,
-      createdByName: owner.name,
-      isOwner: true,
-      kind: "status",
-      status,
-      createdAt: serverTimestamp(),
-    });
+    // Status og hendelse skrives i én batch: enten får saken både ny status og en hendelse i
+    // samtalen, eller ingen av delene.
+    const batch = writeBatch(db);
+    batch.update(doc(db, FEEDBACKS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
+    batch.set(doc(collection(db, FEEDBACKS_COLLECTION, id, "comments")), statusEvent(status, owner));
+    await batch.commit();
   },
 
   /** Eier svarer, og setter eventuelt ny status i samme handling. */
@@ -268,8 +293,23 @@ export const feedbackApi = {
     status: FeedbackStatus | null,
     owner: { uid: string; name: string }
   ): Promise<void> {
-    if (text.trim()) await feedbackApi.addComment(id, text, owner, true);
-    if (status) await feedbackApi.changeStatus(id, status, owner);
+    if (isDevMock()) {
+      if (text.trim()) await devMockFeedback.addComment(id, text.slice(0, FEEDBACK_COMMENT_MAX_LENGTH), owner, true);
+      if (status) await devMockFeedback.changeStatus(id, status, owner);
+      return;
+    }
+    // Svar og statusendring i én batch. Før ble de skrevet hver for seg, så en feil midtveis
+    // kunne gi et svar uten statusendring, og et nytt forsøk la inn svaret to ganger.
+    if (!text.trim() && !status) return;
+    const batch = writeBatch(db);
+    const comments = collection(db, FEEDBACKS_COLLECTION, id, "comments");
+    if (text.trim()) batch.set(doc(comments), ownerMessage(text, owner));
+    if (status) batch.set(doc(comments), statusEvent(status, owner));
+    batch.update(doc(db, FEEDBACKS_COLLECTION, id), {
+      ...(status ? { status } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
   },
 
   /**
@@ -344,7 +384,10 @@ export const feedbackApi = {
         event
       );
     }
-    await addDoc(collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments"), {
+    // Kommentaren og varselfeltet på innspillet skrives i én batch, så en kommentar aldri blir
+    // liggende uten at eier eller avsender får beskjed.
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments")), {
       message: message.trim().slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
       createdByUid: author.uid,
       createdByName: author.name,
@@ -352,15 +395,14 @@ export const feedbackApi = {
       ...(event ? { kind: "status", status: event.status } : {}),
       createdAt: serverTimestamp(),
     });
-    if (asOwner) {
-      await updateDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId), { updatedAt: serverTimestamp() });
-    } else {
-      // Gir eier (og avsenderen) varsel om at noen har kommentert.
-      await updateDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId), {
-        lastCommentAt: serverTimestamp(),
-        lastCommentByUid: author.uid,
-      });
-    }
+    batch.update(
+      doc(db, FEEDBACKS_COLLECTION, feedbackId),
+      asOwner
+        ? { updatedAt: serverTimestamp() }
+        : // Gir eier (og avsenderen) varsel om at noen har kommentert.
+          { lastCommentAt: serverTimestamp(), lastCommentByUid: author.uid }
+    );
+    await batch.commit();
   },
 
   async removeComment(feedbackId: string, commentId: string): Promise<void> {
@@ -372,8 +414,18 @@ export const feedbackApi = {
   async remove(id: string, attachments: FeedbackAttachment[] = []): Promise<void> {
     if (isDevMock()) return devMockFeedback.remove(id);
     const comments = await getDocs(collection(db, FEEDBACKS_COLLECTION, id, "comments"));
-    await Promise.all(comments.docs.map((c) => deleteDoc(c.ref)));
-    await deleteDoc(doc(db, FEEDBACKS_COLLECTION, id));
+    // Kommentarene slettes først (i biter om nødvendig), og til slutt innspillet sammen med
+    // resten, så innspillet aldri blir stående igjen uten sine kommentarer.
+    const refs = comments.docs.map((c) => c.ref);
+    while (refs.length > BATCH_LIMIT) {
+      const chunk = writeBatch(db);
+      refs.splice(0, BATCH_LIMIT).forEach((r) => chunk.delete(r));
+      await chunk.commit();
+    }
+    const last = writeBatch(db);
+    refs.forEach((r) => last.delete(r));
+    last.delete(doc(db, FEEDBACKS_COLLECTION, id));
+    await last.commit();
     await Promise.all(
       attachments.map((att) => deleteObject(ref(storage, att.path)).catch(() => undefined))
     );

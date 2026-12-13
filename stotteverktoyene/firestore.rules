@@ -529,8 +529,9 @@ service cloud.firestore {
               && request.resource.data.attachments.size() <= 3
             )
           )
-          && request.resource.data.createdAt is timestamp
-          && request.resource.data.updatedAt is timestamp;
+          // Tidsstemplene må være serverens tid, så ingen kan sette dem frem eller tilbake i tid.
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
       }
 
       function validFeedbackOwnerUpdate() {
@@ -551,7 +552,7 @@ service cloud.firestore {
               && request.resource.data.releaseId.size() <= 40
             )
           )
-          && request.resource.data.updatedAt is timestamp;
+          && request.resource.data.updatedAt == request.time;
       }
 
       // Den som meldte inn saken kan rette teksten så lenge den ikke er ferdig behandlet.
@@ -567,7 +568,7 @@ service cloud.firestore {
           && request.resource.data.message is string
           && request.resource.data.message.size() > 0
           && request.resource.data.message.size() <= 2000
-          && request.resource.data.editedAt is timestamp;
+          && request.resource.data.editedAt == request.time;
       }
 
       // Når noen kommenterer, merkes innspillet så eier og avsenderen kan varsles. Kun
@@ -577,7 +578,7 @@ service cloud.firestore {
             "lastCommentAt",
             "lastCommentByUid"
           ])
-          && request.resource.data.lastCommentAt is timestamp
+          && request.resource.data.lastCommentAt == request.time
           && request.resource.data.lastCommentByUid == request.auth.uid;
       }
 
@@ -616,6 +617,8 @@ service cloud.firestore {
         allow get, list: if isActiveMember();
 
         allow create: if isActiveMember()
+          // Ingen kommentarer uten innspill (hindrer foreldreløse kommentarer).
+          && exists(/databases/$(database)/documents/feedbacks/$(feedbackId))
           && request.resource.data.keys().hasOnly([
             "message",
             "createdByUid",
@@ -640,7 +643,7 @@ service cloud.firestore {
           && request.resource.data.createdByUid == request.auth.uid
           && request.resource.data.createdByName is string
           && request.resource.data.isOwner == isOwnerRole()
-          && request.resource.data.createdAt is timestamp;
+          && request.resource.data.createdAt == request.time;
 
         allow update: if false;
         allow delete: if isOwnerRole()

@@ -33,6 +33,7 @@ import {
   describeFeedbackError,
   formatDate,
   formatDateTime,
+  useNearViewport,
   useReadableColor,
 } from "./feedbackUtils";
 import { hasNewForAuthor, hasNewForOwner, hasOwnerUpdate } from "../hooks/useFeedbackUpdates";
@@ -122,7 +123,12 @@ export default function FeedbackCard({
   // øverst bruker den også til datoene.
   const [comments, setComments] = React.useState<FeedbackComment[] | null>(null);
   const [commentsError, setCommentsError] = React.useState<string | null>(null);
+  // Kommentarene hentes først når kortet er i nærheten av synsfeltet (eller åpnet), så en lang
+  // liste ikke åpner én lytter per kort med en gang.
+  const [cardRef, nearViewport] = useNearViewport();
+  const loadComments = nearViewport || expanded;
   React.useEffect(() => {
+    if (!loadComments) return;
     return feedbackApi.subscribeComments(
       item.id,
       (next) => {
@@ -131,7 +137,7 @@ export default function FeedbackCard({
       },
       () => setCommentsError("Kunne ikke hente samtalen akkurat nå.")
     );
-  }, [item.id]);
+  }, [item.id, loadComments]);
 
   const canEdit = isMine && isOpenStatus(item.status);
   const canDeleteOwn = isMine;
@@ -199,6 +205,7 @@ export default function FeedbackCard({
 
   return (
     <Paper
+      ref={cardRef}
       id={`innspill-${item.id}`}
       component="article"
       variant="outlined"

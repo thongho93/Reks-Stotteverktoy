@@ -2,6 +2,35 @@ import * as React from "react";
 import { darken, lighten, useTheme } from "@mui/material/styles";
 
 /** Aksentfargen på innspillssiden (samme lilla som «Innspill»-fanen). */
+/**
+ * Blir sann første gang elementet er innenfor `margin` fra synsfeltet, og forblir sann. Brukes til
+ * å vente med å hente data for kort som er langt nede i lista. Uten IntersectionObserver
+ * (eldre nettlesere, enkelte testmiljøer) regnes alle som synlige.
+ */
+export function useNearViewport(margin = "600px"): [React.RefObject<HTMLElement | null>, boolean] {
+  const ref = React.useRef<HTMLElement | null>(null);
+  const [near, setNear] = React.useState(() => typeof IntersectionObserver === "undefined");
+
+  React.useEffect(() => {
+    if (near) return;
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: margin }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [near, margin]);
+
+  return [ref, near];
+}
+
 export const FEEDBACK_ACCENT = "#8F3BC9";
 
 /**
