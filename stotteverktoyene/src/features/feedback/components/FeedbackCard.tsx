@@ -18,6 +18,7 @@ import { alpha, keyframes } from "@mui/material/styles";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
+import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
@@ -48,6 +49,10 @@ const flash = keyframes`
 
 /** Fast høyde på meldingsboksen på det lukkede kortet. Flere meldinger scroller i boksen. */
 const COLLAPSED_MESSAGES_HEIGHT = 220;
+
+/** Maks høyde på innspillsteksten. Lengre tekst scroller i boksen, og «Vis mer» gir mer plass. */
+const MESSAGE_COLLAPSED_HEIGHT = 120;
+const MESSAGE_OPEN_HEIGHT = 360;
 
 type Props = {
   item: Feedback;
@@ -100,6 +105,22 @@ export default function FeedbackCard({
   const [editText, setEditText] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  // Innspillsteksten har maks høyde og scroller. «Vis mer» gir mer plass uten å åpne samtalen.
+  const [messageOpen, setMessageOpen] = React.useState(false);
+  const [messageOverflows, setMessageOverflows] = React.useState(false);
+  const messageRef = React.useRef<HTMLDivElement | null>(null);
+  React.useLayoutEffect(() => {
+    const el = messageRef.current;
+    if (!el) return;
+    // scrollHeight er innholdets høyde uavhengig av maks høyde, så målingen stemmer både
+    // når boksen er lukket og åpen. Måles på nytt når bredden endres og teksten brytes om.
+    const measure = () => setMessageOverflows(el.scrollHeight > MESSAGE_COLLAPSED_HEIGHT + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [item.message, editing]);
 
   // Samtalen hentes alltid, slik at meldingene vises på kortet uten å åpne det. Fremdriftslinjen
   // øverst bruker den også til datoene.
@@ -357,34 +378,40 @@ export default function FeedbackCard({
                 </Stack>
               </Box>
             ) : (
-              <Box
-                sx={{
-                  px: 2,
-                  py: 1.5,
-                  borderRadius: 2.5,
-                  bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
-                }}
-              >
-              <Typography
-                sx={{
-                  fontSize: 15,
-                  lineHeight: 1.6,
-                  whiteSpace: "pre-wrap",
-                  ...(!expanded && {
-                    display: "-webkit-box",
-                    WebkitLineClamp: 3,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }),
-                }}
-              >
-                {item.message}
-                {item.editedAtMs ? (
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    (redigert)
+              <Box>
+                <Box
+                  ref={messageRef}
+                  tabIndex={messageOverflows ? 0 : undefined}
+                  aria-label={messageOverflows ? "Innspillstekst, kan scrolles" : undefined}
+                  sx={{
+                    px: 2,
+                    py: 1.5,
+                    borderRadius: 2.5,
+                    bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
+                    maxHeight: messageOpen || expanded ? MESSAGE_OPEN_HEIGHT : MESSAGE_COLLAPSED_HEIGHT,
+                    overflowY: "auto",
+                  }}
+                >
+                  <Typography sx={{ fontSize: 15, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {item.message}
+                    {item.editedAtMs ? (
+                      <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                        (redigert)
+                      </Typography>
+                    ) : null}
                   </Typography>
-                ) : null}
-              </Typography>
+                </Box>
+                {messageOverflows && !expanded && (
+                  <Button
+                    size="small"
+                    onClick={() => setMessageOpen((open) => !open)}
+                    aria-expanded={messageOpen}
+                    startIcon={messageOpen ? <ExpandLessRoundedIcon /> : <ExpandMoreRoundedIcon />}
+                    sx={{ mt: 0.5, textTransform: "none", fontWeight: 600, color: readable(FEEDBACK_ACCENT) }}
+                  >
+                    {messageOpen ? "Vis mindre" : "Vis mer"}
+                  </Button>
+                )}
               </Box>
             )}
           </Box>
