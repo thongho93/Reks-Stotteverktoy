@@ -10,7 +10,10 @@ export const FEEDBACK_CATEGORIES = [
 export const FEEDBACK_STATUSES = [
   { value: "ikke_behandlet", label: "Ikke behandlet" },
   { value: "under_behandling", label: "Under behandling" },
-  { value: "ferdig_behandlet", label: "Ferdig behandlet" },
+  { value: "planlagt", label: "Planlagt" },
+  // «ferdig_behandlet» ble opprinnelig vist som «Ferdig behandlet». Verdien beholdes i databasen.
+  { value: "ferdig_behandlet", label: "Løst" },
+  { value: "avvist", label: "Avvist" },
 ] as const;
 
 /** Sidene brukeren kan knytte et innspill til. Verdien er ruten, slik at eier kan gå rett dit. */
@@ -56,6 +59,10 @@ export type Feedback = {
   /** Siste kommentar fra en annen enn eier (0 = ingen), og hvem som skrev den. */
   lastCommentAtMs: number;
   lastCommentByUid: string;
+  /** Brukere som har trykket «Gjelder meg også». Avsenderen står ikke her. */
+  voterUids: string[];
+  /** Id til endringen i «Hva er nytt» som løste saken, eller "" om ingen er knyttet til. */
+  releaseId: string;
 };
 
 export type FeedbackComment = {
@@ -96,8 +103,20 @@ export function feedbackPageLabel(value: string): string {
 export const FEEDBACK_STATUS_HELP: Record<FeedbackStatus, string> = {
   ikke_behandlet: "Mottatt, men ikke sett på ennå.",
   under_behandling: "Eier jobber med saken og kan stille spørsmål i samtalen.",
-  ferdig_behandlet: "Løst, eller besluttet at det ikke gjøres. Begrunnelsen står i samtalen.",
+  planlagt: "Besluttet gjort, men ikke påbegynt. Står i køen.",
+  ferdig_behandlet: "Løst. Står det en endring ved saken, er den med i «Hva er nytt».",
+  avvist: "Besluttet at det ikke gjøres. Begrunnelsen står i samtalen.",
 };
+
+/** Åpen = saken er ikke avgjort ennå. Løst og avvist regnes som lukket. */
+export function isOpenStatus(status: FeedbackStatus): boolean {
+  return status !== "ferdig_behandlet" && status !== "avvist";
+}
+
+/** Antall som har bekreftet at de har samme sak. Unike uid-er, uten avsenderen selv. */
+export function voteCount(item: Pick<Feedback, "voterUids" | "createdByUid">): number {
+  return new Set(item.voterUids.filter((uid) => uid !== item.createdByUid)).size;
+}
 
 /**
  * Siden i appen en rute tilhører («/standardtekster/…» → «/standardtekster»), eller null
@@ -113,5 +132,7 @@ export function feedbackPageFromPath(pathname: string): string | null {
 export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
   ikke_behandlet: "#8A8F98",
   under_behandling: "#FFA726",
+  planlagt: "#4F8EF7",
   ferdig_behandlet: "#0E9F8E",
+  avvist: "#C2575A",
 };

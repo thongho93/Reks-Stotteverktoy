@@ -25,10 +25,12 @@ import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsAc
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
 
 import { FEEDBACK_COMMENT_MAX_LENGTH, FEEDBACK_MAX_LENGTH, feedbackApi } from "../services/feedbackApi";
-import { feedbackPageLabel, FEEDBACK_STATUS_COLOR, type Feedback, type FeedbackComment } from "../types";
+import { feedbackPageLabel, FEEDBACK_STATUS_COLOR, isOpenStatus, type Feedback, type FeedbackComment } from "../types";
 import FeedbackImages from "./FeedbackImages";
 import FeedbackProgress from "./FeedbackProgress";
 import FeedbackThread from "./FeedbackThread";
+import FeedbackVote from "./FeedbackVote";
+import ReleaseLink from "./ReleaseLink";
 import { CategoryChip, OutlineTag, PersonalDataWarning, StatusPill } from "./feedbackUi";
 import FeedbackMessageList from "./FeedbackMessageList";
 import {
@@ -137,7 +139,7 @@ export default function FeedbackCard({
     );
   }, [item.id]);
 
-  const canEdit = isMine && item.status !== "ferdig_behandlet";
+  const canEdit = isMine && isOpenStatus(item.status);
   const canDeleteOwn = isMine;
   const canComment = Boolean(me);
 
@@ -494,6 +496,8 @@ export default function FeedbackCard({
 
         {!editing && !expanded && canComment && <PersonalDataWarning text={quickDraft} />}
 
+        {!editing && item.status === "ferdig_behandlet" && item.releaseId && <ReleaseLink releaseId={item.releaseId} />}
+
         {!editing && (
           <Stack
             direction="row"
@@ -506,12 +510,15 @@ export default function FeedbackCard({
           >
             <Typography variant="body2" color="text.secondary">
               {item.status === "ferdig_behandlet"
-                ? `Ferdig ${formatDate(item.updatedAtMs)}`
-                : hasOwnerUpdate(item)
-                  ? `Oppdatert ${formatDate(item.updatedAtMs)}`
-                  : "Ingen svar ennå"}
+                ? `Løst ${formatDate(item.updatedAtMs)}`
+                : item.status === "avvist"
+                  ? `Avvist ${formatDate(item.updatedAtMs)}`
+                  : hasOwnerUpdate(item)
+                    ? `Oppdatert ${formatDate(item.updatedAtMs)}`
+                    : "Ingen svar ennå"}
             </Typography>
-                      <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <FeedbackVote item={item} meUid={me?.uid ?? null} onError={setError} />
               {viewerIsOwner && !expanded && item.status === "ikke_behandlet" && (
                 <Button
                   size="small"

@@ -21,7 +21,9 @@ const DAY = 24 * HOUR;
 const STATUS_LABELS: Record<FeedbackStatus, string> = {
   ikke_behandlet: "Ikke behandlet",
   under_behandling: "Under behandling",
-  ferdig_behandlet: "Ferdig",
+  planlagt: "Planlagt",
+  ferdig_behandlet: "Løst",
+  avvist: "Avvist",
 };
 
 function userByUid(uid: string) {
@@ -33,7 +35,9 @@ function seedFeedback(
   id: string,
   uid: string,
   fields: Pick<Feedback, "message" | "category" | "pagePath" | "status"> &
-    Partial<Pick<Feedback, "ownerReply" | "lastCommentAtMs" | "lastCommentByUid">> & { ageMs: number }
+    Partial<Pick<Feedback, "ownerReply" | "lastCommentAtMs" | "lastCommentByUid" | "voterUids" | "releaseId">> & {
+      ageMs: number;
+    }
 ): Feedback {
   const { name, email } = userByUid(uid);
   const createdAtMs = Date.now() - fields.ageMs;
@@ -53,6 +57,8 @@ function seedFeedback(
     editedAtMs: null,
     lastCommentAtMs: fields.lastCommentAtMs ?? 0,
     lastCommentByUid: fields.lastCommentByUid ?? "",
+    voterUids: fields.voterUids ?? [],
+    releaseId: fields.releaseId ?? "",
   };
 }
 
@@ -86,6 +92,7 @@ let feedbacks: Feedback[] = [
     ageMs: 3 * HOUR,
     lastCommentAtMs: Date.now() - 40 * MIN,
     lastCommentByUid: "mock-user-1",
+    voterUids: ["mock-user-2", "mock-user-3", "mock-rekspert-2"],
   }),
   seedFeedback("mock-fb-2", "mock-rekspert-1", {
     message: "Kunne interaksjonssøket foreslått alternative legemidler direkte i resultatet?",
@@ -104,13 +111,23 @@ let feedbacks: Feedback[] = [
     status: "ferdig_behandlet",
     ownerReply: "Rettet.",
     ageMs: 6 * DAY,
+    releaseId: "2026-12-05",
+    voterUids: ["mock-user-1"],
   }),
   seedFeedback("mock-fb-4", "mock-user-3", {
     message: "Kan lagerbeholdning la meg velge egendefinert periode, ikke bare faste uker?",
     category: "feature",
     pagePath: "/lagerbeholdning",
-    status: "ikke_behandlet",
+    status: "planlagt",
     ageMs: 9 * HOUR,
+    voterUids: ["mock-user-4"],
+  }),
+  seedFeedback("mock-fb-7", "mock-user-4", {
+    message: "Kan menyen få grønn farge i stedet for lilla?",
+    category: "feature",
+    pagePath: "__annet",
+    status: "avvist",
+    ageMs: 8 * DAY,
   }),
   seedFeedback("mock-fb-5", "mock-user-4", {
     message: "Menyen blir liggende åpen på mobil etter at jeg har valgt et verktøy.",
@@ -129,6 +146,10 @@ let feedbacks: Feedback[] = [
 ];
 
 let comments: Record<string, FeedbackComment[]> = {
+  "mock-fb-7": [
+    seedComment("c5", DEV_MOCK_UID, 7 * DAY, "Fargene følger Farmasiets profil, så dette gjør vi ikke."),
+    seedComment("c6", DEV_MOCK_UID, 7 * DAY, "Satte status til Avvist", { kind: "status", status: "avvist" }),
+  ],
   "mock-fb-1": [
     seedComment("c1", "mock-user-1", 40 * MIN, "Skjer særlig i «Svar til kunde»-tekstene med flere nivåer."),
   ],
@@ -219,6 +240,8 @@ export const devMockFeedback = {
         editedAtMs: null,
         lastCommentAtMs: 0,
         lastCommentByUid: "",
+        voterUids: [],
+        releaseId: "",
       },
       ...feedbacks,
     ];
@@ -261,6 +284,19 @@ export const devMockFeedback = {
 
   removeComment(feedbackId: string, commentId: string) {
     comments = { ...comments, [feedbackId]: (comments[feedbackId] ?? []).filter((c) => c.id !== commentId) };
+    emit();
+  },
+
+  toggleVote(id: string, uid: string, vote: boolean) {
+    const item = feedbacks.find((f) => f.id === id);
+    if (!item) return;
+    const others = item.voterUids.filter((u) => u !== uid);
+    touch(id, { voterUids: vote ? [...others, uid] : others });
+    emit();
+  },
+
+  setRelease(id: string, releaseId: string) {
+    touch(id, { releaseId, updatedAtMs: Date.now() });
     emit();
   },
 

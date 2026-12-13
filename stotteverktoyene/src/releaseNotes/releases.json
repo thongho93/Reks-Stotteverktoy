@@ -1,5 +1,27 @@
 [
   {
+    "id": "2026-12-13",
+    "date": "2026-12-13",
+    "summary": "Det er blitt enklere å følge og støtte innspill i Innspill.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Gjelder meg også",
+        "text": "Har du samme sak som en annen har meldt inn, trykker du «Gjelder meg også» i stedet for å melde den på nytt. Da ser vi hvilke saker som rammer flest."
+      },
+      {
+        "type": "forbedret",
+        "title": "Tydeligere status på innspillene",
+        "text": "Innspill kan nå også være Planlagt eller Avvist, og du kan filtrere på status og sortere listen. Er en sak løst, lenker den til endringen i Hva er nytt."
+      },
+      {
+        "type": "forbedret",
+        "title": "Raskere å sende innspill",
+        "text": "Innspill-fanen husker hvilken side du kom fra, og Enter sender kommentaren. Husk å ikke skrive personnummer eller andre personopplysninger, for innspillene er synlige for alle."
+      }
+    ]
+  },
+  {
     "id": "2026-12-05",
     "date": "2026-12-05",
     "summary": "Du kan nå ha to sider åpne side om side på brede skjermer.",

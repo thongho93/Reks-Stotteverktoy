@@ -31,6 +31,8 @@ import {
   FEEDBACK_STATUS_COLOR,
   FEEDBACK_STATUS_HELP,
   feedbackPageLabel,
+  isOpenStatus,
+  voteCount,
   type Feedback,
   type FeedbackStatus,
 } from "../types";
@@ -38,21 +40,23 @@ import { pageFrameSx } from "../../../app/pageLayout";
 
 type Scope = "alle" | "mine";
 type StatusFilter = "aapne" | "alle" | FeedbackStatus;
-type SortMode = "standard" | "nyeste" | "aktivitet";
+type SortMode = "standard" | "nyeste" | "aktivitet" | "stemmer";
 
 const SORT_OPTIONS: { value: SortMode; label: string }[] = [
   { value: "standard", label: "Status, nyeste først" },
   { value: "nyeste", label: "Nyeste først" },
   { value: "aktivitet", label: "Sist aktivitet" },
+  { value: "stemmer", label: "Flest som har samme sak" },
 ];
-
-const isOpenStatus = (status: FeedbackStatus) => status !== "ferdig_behandlet";
 
 function sortItems(list: Feedback[], mode: SortMode): Feedback[] {
   if (mode === "nyeste") return [...list].sort((a, b) => b.createdAtMs - a.createdAtMs);
   if (mode === "aktivitet") {
     const last = (f: Feedback) => Math.max(f.updatedAtMs, f.lastCommentAtMs);
     return [...list].sort((a, b) => last(b) - last(a));
+  }
+  if (mode === "stemmer") {
+    return [...list].sort((a, b) => voteCount(b) - voteCount(a) || b.createdAtMs - a.createdAtMs);
   }
   // «standard» er rekkefølgen fra feedbackApi: ikke behandlet øverst, ferdig nederst.
   return list;
@@ -215,7 +219,9 @@ export default function InnspillPage() {
       aapne: base.filter((i) => isOpenStatus(i.status)).length,
       ikke_behandlet: base.filter((i) => i.status === "ikke_behandlet").length,
       under_behandling: base.filter((i) => i.status === "under_behandling").length,
+      planlagt: base.filter((i) => i.status === "planlagt").length,
       ferdig_behandlet: base.filter((i) => i.status === "ferdig_behandlet").length,
+      avvist: base.filter((i) => i.status === "avvist").length,
     }),
     [base]
   );
@@ -228,14 +234,14 @@ export default function InnspillPage() {
   }, [base, sortMode, statusFilter]);
 
   const statusFilters: { value: StatusFilter; label: string; help: string; color?: string }[] = [
-    { value: "aapne", label: "Åpne", help: "Ikke behandlet og under behandling." },
+    { value: "aapne", label: "Åpne", help: "Saker som ikke er avgjort: ikke behandlet, under behandling og planlagt." },
     ...FEEDBACK_STATUSES.map((s) => ({
       value: s.value as StatusFilter,
       label: s.label,
       help: FEEDBACK_STATUS_HELP[s.value],
       color: FEEDBACK_STATUS_COLOR[s.value],
     })),
-    { value: "alle", label: "Alle", help: "Alle innspill, også ferdige." },
+    { value: "alle", label: "Alle", help: "Alle innspill, også løste og avviste." },
   ];
 
   const similar = React.useMemo(() => findSimilar(items, draft), [draft, items]);

@@ -20,6 +20,7 @@ import {
 } from "../types";
 import FeedbackMessageList from "./FeedbackMessageList";
 import { PersonalDataWarning } from "./feedbackUi";
+import { ReleasePicker } from "./ReleaseLink";
 import { FEEDBACK_ACCENT, describeFeedbackError } from "./feedbackUtils";
 
 type Me = { uid: string; name: string };
@@ -109,6 +110,17 @@ export default function FeedbackThread({
           maxHeight={320}
           onError={setSendError}
         />
+
+        {viewerIsOwner && item.status === "ferdig_behandlet" && (
+          <ReleasePicker
+            value={item.releaseId}
+            onChange={(releaseId) =>
+              feedbackApi
+                .setRelease(item.id, releaseId)
+                .catch((err) => setSendError(`Kunne ikke koble til endringen${describeFeedbackError("release", err)}. Prøv igjen.`))
+            }
+          />
+        )}
 
         {canComment && (
           <Box

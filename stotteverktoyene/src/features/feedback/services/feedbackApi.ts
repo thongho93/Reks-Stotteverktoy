@@ -1,5 +1,7 @@
 import {
   addDoc,
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -91,6 +93,10 @@ function mapFeedback(id: string, data: Record<string, unknown>): Feedback {
     editedAtMs: toMillis(data.editedAt) || null,
     lastCommentAtMs: toMillis(data.lastCommentAt),
     lastCommentByUid: String(data.lastCommentByUid ?? ""),
+    voterUids: Array.isArray(data.voterUids)
+      ? data.voterUids.filter((uid): uid is string => typeof uid === "string")
+      : [],
+    releaseId: typeof data.releaseId === "string" ? data.releaseId : "",
   };
 }
 
@@ -114,7 +120,9 @@ type SeenDoc = "feedbackSeen" | "feedbackOwnerSeen";
 const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
   ikke_behandlet: "Ikke behandlet",
   under_behandling: "Under behandling",
-  ferdig_behandlet: "Ferdig",
+  planlagt: "Planlagt",
+  ferdig_behandlet: "Løst",
+  avvist: "Avvist",
 };
 
 /**
@@ -124,7 +132,9 @@ const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
 const STATUS_RANK: Record<FeedbackStatus, number> = {
   ikke_behandlet: 0,
   under_behandling: 1,
-  ferdig_behandlet: 2,
+  planlagt: 2,
+  ferdig_behandlet: 3,
+  avvist: 4,
 };
 
 export function sortFeedbacks(items: Feedback[]): Feedback[] {
@@ -260,6 +270,23 @@ export const feedbackApi = {
   ): Promise<void> {
     if (text.trim()) await feedbackApi.addComment(id, text, owner, true);
     if (status) await feedbackApi.changeStatus(id, status, owner);
+  },
+
+  /**
+   * «Gjelder meg også»: legger til eller fjerner brukerens uid på innspillet. Berører ikke
+   * updatedAt, så avsender og eier ikke varsles om stemmer.
+   */
+  async toggleVote(id: string, uid: string, vote: boolean): Promise<void> {
+    if (isDevMock()) return devMockFeedback.toggleVote(id, uid, vote);
+    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
+      voterUids: vote ? arrayUnion(uid) : arrayRemove(uid),
+    });
+  },
+
+  /** Eier knytter saken til endringen i «Hva er nytt» som løste den. Tom streng fjerner koblingen. */
+  async setRelease(id: string, releaseId: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.setRelease(id, releaseId);
+    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), { releaseId, updatedAt: serverTimestamp() });
   },
 
   async setOwnerReply(id: string, ownerReply: string): Promise<void> {
