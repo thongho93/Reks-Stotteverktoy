@@ -280,6 +280,10 @@ export function formatPreparatRowText(
   return out;
 }
 
+// Allergivaksiner i smelte-/sublingvaltablett. Styrken (SQ-T, SQ-HDM, SQ-Bet) sier brukeren
+// lite og gjør teksten tung å lese, så preparatet står bare med merkenavnet i standardteksten.
+const KUN_MERKENAVN = ["Grazax", "Itulazax", "Acarizax"];
+
 export function formatPreparatForTemplate(
   med: {
     varenavn: string | null;
@@ -290,6 +294,12 @@ export function formatPreparatForTemplate(
   // Produsenten tas med slik den står i preparatnavnet; FEST sitt juridiske navn brukes ikke.
   opts: { includeManufacturer?: boolean } = {},
 ): string {
+  const merkenavn = KUN_MERKENAVN.find((navn) =>
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.navnFormStyrke ?? med.navnForStyrke ?? med.varenavn ?? "").trim()) ||
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.varenavn ?? "").trim()),
+  );
+  if (merkenavn) return merkenavn;
+
   const normalizeStrengthComparable = (value: string) =>
     value
       .toLowerCase()
