@@ -29,7 +29,14 @@ import FeedbackImages from "./FeedbackImages";
 import FeedbackProgress from "./FeedbackProgress";
 import FeedbackThread from "./FeedbackThread";
 import { CategoryChip, OutlineTag, StatusPill } from "./feedbackUi";
-import { FEEDBACK_ACCENT, formatDate, formatDateTime, useReadableColor } from "./feedbackUtils";
+import FeedbackMessageList from "./FeedbackMessageList";
+import {
+  FEEDBACK_ACCENT,
+  describeFeedbackError,
+  formatDate,
+  formatDateTime,
+  useReadableColor,
+} from "./feedbackUtils";
 import { hasNewForAuthor, hasNewForOwner, hasOwnerUpdate } from "../hooks/useFeedbackUpdates";
 
 // Kort blink rundt innspillet man ble sendt til fra varselet.
@@ -38,6 +45,9 @@ const flash = keyframes`
   50% { box-shadow: 0 0 0 8px rgba(143, 59, 201, 0.2); }
   100% { box-shadow: 0 0 0 0 rgba(143, 59, 201, 0); }
 `;
+
+/** Fast høyde på meldingsboksen på det lukkede kortet. Flere meldinger scroller i boksen. */
+const COLLAPSED_MESSAGES_HEIGHT = 220;
 
 type Props = {
   item: Feedback;
@@ -91,11 +101,11 @@ export default function FeedbackCard({
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  // Samtalen hentes først når kortet er åpent. Fremdriftslinjen øverst bruker den til datoene.
+  // Samtalen hentes alltid, slik at meldingene vises på kortet uten å åpne det. Fremdriftslinjen
+  // øverst bruker den også til datoene.
   const [comments, setComments] = React.useState<FeedbackComment[] | null>(null);
   const [commentsError, setCommentsError] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!expanded) return;
     return feedbackApi.subscribeComments(
       item.id,
       (next) => {
@@ -104,13 +114,13 @@ export default function FeedbackCard({
       },
       () => setCommentsError("Kunne ikke hente samtalen akkurat nå.")
     );
-  }, [expanded, item.id]);
+  }, [item.id]);
 
   const canEdit = isMine && item.status !== "ferdig_behandlet";
   const canDeleteOwn = isMine;
   const canComment = Boolean(me);
 
-  // Hurtigkommentar: skriv direkte fra det lukkede kortet. Etter sending åpnes samtalen.
+  // Hurtigkommentar: skriv direkte fra det lukkede kortet. Meldingen dukker opp i meldingsboksen.
   const [quickDraft, setQuickDraft] = React.useState("");
   const [quickSending, setQuickSending] = React.useState(false);
   const sendQuick = async () => {
@@ -122,9 +132,8 @@ export default function FeedbackCard({
       if (viewerIsOwner) await feedbackApi.ownerReply(item.id, text, null, me);
       else await feedbackApi.addComment(item.id, text, me, false);
       setQuickDraft("");
-      if (!expanded) onToggle();
-    } catch {
-      setError("Kunne ikke sende kommentaren. Prøv igjen.");
+    } catch (err) {
+      setError(`Kunne ikke sende kommentaren${describeFeedbackError("hurtigkommentar", err)}. Prøv igjen.`);
     } finally {
       setQuickSending(false);
     }
@@ -394,6 +403,26 @@ export default function FeedbackCard({
             comments={comments}
             commentsError={commentsError}
           />
+        )}
+        {!expanded && (
+          <>
+            {commentsError && (
+              <Typography variant="body2" color="error">
+                {commentsError}
+              </Typography>
+            )}
+            <FeedbackMessageList
+              item={item}
+              meUid={me?.uid ?? null}
+              viewerIsOwner={viewerIsOwner}
+              newSince={newSince}
+              comments={comments}
+              height={COLLAPSED_MESSAGES_HEIGHT}
+              hideWhenEmpty
+              showTitle
+              onError={setError}
+            />
+          </>
         )}
         {!editing && !expanded && canComment && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
