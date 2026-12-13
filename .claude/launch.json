@@ -9,6 +9,13 @@
       "autoPort": false
     },
     {
+      "name": "Stotteverktoyene Dev 5174",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "stotteverktoyene", "run", "dev", "--", "--port", "5174", "--strictPort"],
+      "port": 5174,
+      "autoPort": false
+    },
+    {
       "name": "Stotteverktoyene Preview",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "stotteverktoyene", "run", "preview"],

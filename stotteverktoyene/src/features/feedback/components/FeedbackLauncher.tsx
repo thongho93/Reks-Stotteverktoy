@@ -4,7 +4,7 @@ import { alpha, keyframes } from "@mui/material/styles";
 import FeedbackRoundedIcon from "@mui/icons-material/FeedbackRounded";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import { useFeedbackUpdates, useOwnerFeedbackAlerts } from "../hooks/useFeedbackUpdates";
 
 export const FEEDBACK_ROUTE = "/innspill";
@@ -26,7 +26,7 @@ const pulse = keyframes`
 export default function FeedbackLauncher() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isOwner } = useAuthUser();
+  const { user, isOwner } = useFeedbackUser();
   const onFeedbackPage = location.pathname === FEEDBACK_ROUTE;
   const { unread: unreadRaw } = useFeedbackUpdates(user?.uid, !onFeedbackPage);
   // Nyeste oppdatering først, så du havner på det som skjedde sist.

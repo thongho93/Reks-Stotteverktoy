@@ -15,7 +15,7 @@ import { alpha } from "@mui/material/styles";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import FeedbackCard from "../components/FeedbackCard";
 import FeedbackThemeProvider from "../components/FeedbackThemeProvider";
 import NewFeedbackForm from "../components/NewFeedbackForm";
@@ -78,7 +78,7 @@ function findSimilar(items: Feedback[], draft: string): Feedback[] {
  * behandling – svar, status og sletting – ligger på /rekspert/feedbacks.
  */
 export default function InnspillPage() {
-  const { user, firstName } = useAuthUser();
+  const { user, firstName } = useFeedbackUser();
   const readable = useReadableColor();
 
   const [items, setItems] = React.useState<Feedback[]>([]);

@@ -15,7 +15,9 @@ import {
 
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
-import { db, storage } from "../../../firebase/firebase";
+import { auth, db, storage } from "../../../firebase/firebase";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
+import { devMockFeedback } from "./devMockFeedback";
 import { compressImage, FEEDBACK_MAX_IMAGES } from "../utils/image";
 import type {
   Feedback,
@@ -27,6 +29,9 @@ import type {
 import { FEEDBACK_CATEGORIES, FEEDBACK_STATUSES } from "../types";
 
 export const FEEDBACKS_COLLECTION = "feedbacks";
+
+// Kun dev: fake admin uten Firebase-bruker bruker et minnelager i stedet for Firestore.
+const isDevMock = () => DEV_ADMIN && !auth.currentUser;
 
 /** Firestore-grensen ligger langt høyere, men lange innspill blir uleselige i lista. */
 export const FEEDBACK_MAX_LENGTH = 2000;
@@ -130,6 +135,7 @@ export function sortFeedbacks(items: Feedback[]): Feedback[] {
 
 export const feedbackApi = {
   async submit(input: NewFeedbackInput, author: Author): Promise<void> {
+    if (isDevMock()) return devMockFeedback.submit(input, author);
     // Bildene lastes opp først (komprimert), og lenkene lagres sammen med innspillet.
     // Feiler lagringen av innspillet, ryddes de opplastede bildene bort igjen.
     const attachments: FeedbackAttachment[] = [];
@@ -170,6 +176,7 @@ export const feedbackApi = {
     onData: (items: Feedback[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeAll((items) => onData(sortFeedbacks(items)));
     return onSnapshot(
       query(collection(db, FEEDBACKS_COLLECTION), orderBy("createdAt", "desc")),
       (snap) =>
@@ -186,6 +193,7 @@ export const feedbackApi = {
     onData: (items: Feedback[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeMine(uid, onData);
     return onSnapshot(
       query(collection(db, FEEDBACKS_COLLECTION), where("createdByUid", "==", uid)),
       (snap) =>
@@ -204,6 +212,7 @@ export const feedbackApi = {
     onError: (error: unknown) => void,
     docId: SeenDoc = "feedbackSeen"
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeSeenAt(onData, docId);
     return onSnapshot(
       doc(db, "users", uid, "preferences", docId),
       (snap) => onData(toMillis(snap.data()?.seenAt)),
@@ -212,6 +221,7 @@ export const feedbackApi = {
   },
 
   async markSeen(uid: string, docId: SeenDoc = "feedbackSeen"): Promise<void> {
+    if (isDevMock()) return devMockFeedback.markSeen(docId);
     await setDoc(
       doc(db, "users", uid, "preferences", docId),
       { seenAt: serverTimestamp() },
@@ -228,6 +238,7 @@ export const feedbackApi = {
     status: FeedbackStatus,
     owner: { uid: string; name: string }
   ): Promise<void> {
+    if (isDevMock()) return devMockFeedback.changeStatus(id, status, owner);
     await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
     await addDoc(collection(db, FEEDBACKS_COLLECTION, id, "comments"), {
       message: `Satte status til ${FEEDBACK_STATUS_LABELS[status]}`,
@@ -252,6 +263,7 @@ export const feedbackApi = {
   },
 
   async setOwnerReply(id: string, ownerReply: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.setOwnerReply(id, ownerReply.slice(0, FEEDBACK_REPLY_MAX_LENGTH));
     await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
       ownerReply: ownerReply.slice(0, FEEDBACK_REPLY_MAX_LENGTH),
       updatedAt: serverTimestamp(),
@@ -260,6 +272,7 @@ export const feedbackApi = {
 
   /** Avsenderen retter teksten i sitt eget innspill. */
   async updateMessage(id: string, message: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.updateMessage(id, message.slice(0, FEEDBACK_MAX_LENGTH));
     await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
       message: message.trim().slice(0, FEEDBACK_MAX_LENGTH),
       editedAt: serverTimestamp(),
@@ -272,6 +285,7 @@ export const feedbackApi = {
     onData: (items: FeedbackComment[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeComments(feedbackId, onData);
     return onSnapshot(
       query(
         collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments"),
@@ -294,6 +308,15 @@ export const feedbackApi = {
     asOwner: boolean,
     event?: { status: FeedbackStatus }
   ): Promise<void> {
+    if (isDevMock()) {
+      return devMockFeedback.addComment(
+        feedbackId,
+        message.slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
+        author,
+        asOwner,
+        event
+      );
+    }
     await addDoc(collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments"), {
       message: message.trim().slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
       createdByUid: author.uid,
@@ -314,11 +337,13 @@ export const feedbackApi = {
   },
 
   async removeComment(feedbackId: string, commentId: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.removeComment(feedbackId, commentId);
     await deleteDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId, "comments", commentId));
   },
 
   /** Sletter innspillet, kommentarene og de vedlagte bildene (bildene på beste forsøk). */
   async remove(id: string, attachments: FeedbackAttachment[] = []): Promise<void> {
+    if (isDevMock()) return devMockFeedback.remove(id);
     const comments = await getDocs(collection(db, FEEDBACKS_COLLECTION, id, "comments"));
     await Promise.all(comments.docs.map((c) => deleteDoc(c.ref)));
     await deleteDoc(doc(db, FEEDBACKS_COLLECTION, id));

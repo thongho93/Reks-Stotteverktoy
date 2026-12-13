@@ -13,7 +13,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import FeedbackCard from "../components/FeedbackCard";
 import FeedbackThemeProvider from "../components/FeedbackThemeProvider";
 import { FEEDBACK_ACCENT, formatDate, useReadableColor } from "../components/feedbackUtils";
@@ -37,7 +37,7 @@ const ALL = "__alle__";
  * og slette. Svar og statusendringer skjer i samme felt, i samtalen under innspillet.
  */
 export default function FeedbackPage() {
-  const { user, firstName } = useAuthUser();
+  const { user, firstName } = useFeedbackUser();
   const readable = useReadableColor();
 
   const [items, setItems] = React.useState<Feedback[]>([]);
