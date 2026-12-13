@@ -54,7 +54,7 @@ import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/style
 
 import { pageFrameSx } from "../../../app/pageLayout";
 import { AccentSelection } from "../../../styles/AccentSelection";
-import { parseUttakInput } from "../lib/parse";
+import { erVarenr, parseUttakInput, rensVarenavn } from "../lib/parse";
 import {
   beregnVare,
   finnGruppeMaal,
@@ -646,12 +646,15 @@ export default function LagerbeholdningPage() {
         let text = (m.varenavn ?? "").trim();
         let formulering = "";
         const vnr = (m.varenr ?? "").replace(/\D/g, "");
+        let formatted = "";
         if (vnr) {
           const hit = meds.find((x) => String(x.farmaloggNumber ?? "").replace(/\D/g, "") === vnr);
-          const formatted = hit ? formatPreparatForTemplate(hit) : "";
+          formatted = hit ? formatPreparatForTemplate(hit) : "";
           if (formatted) text = formatted;
           if (hit) formulering = deriveFormuleringBase(hit);
         }
+        // Ingen katalogtreff: send navnet fra listen, men uten varenummer foran og pakning bakerst.
+        if (!formatted) text = rensVarenavn(text, vnr);
         // Formulering utledes fra preparatnavnet hvis katalogen ikke ga treff.
         // Flytende preparat doseres i ml.
         if (m.erFlytende ?? b.erFlytende) formulering = "ml";
@@ -1155,7 +1158,7 @@ export default function LagerbeholdningPage() {
                                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                                   {b.merged
                                     ? `${b.members.length} preparater slått sammen`
-                                    : /^(\d{5,7})$/.test(b.varenr)
+                                    : erVarenr(b.varenr)
                                       ? `Varenr ${b.varenr}`
                                       : `${b.antallUttak} uttak`}
                                 </Typography>
@@ -1307,7 +1310,7 @@ export default function LagerbeholdningPage() {
                   const metaDeler = [
                     !b.merged && b.virkestoff ? b.virkestoff.charAt(0).toUpperCase() + b.virkestoff.slice(1) : null,
                     b.atc ? `ATC ${b.atc}` : null,
-                    !b.merged && /^(\d{5,7})$/.test(b.varenr) ? `Varenr ${b.varenr}` : null,
+                    !b.merged && erVarenr(b.varenr) ? `Varenr ${b.varenr}` : null,
                     `${b.antallUttak} uttak`,
                     `${formatTall(b.totaltHentet)}${b.enhet ? ` ${b.enhet}` : ""} hentet`,
                     b.sisteUttak ? `siste ${formatDato(b.sisteUttak)}` : null,
@@ -1445,7 +1448,7 @@ export default function LagerbeholdningPage() {
                               size="small"
                               variant="outlined"
                               label={
-                                /^(\d{5,7})$/.test(m.varenr) ? `${m.varenavn} · ${m.varenr}` : m.varenavn
+                                erVarenr(m.varenr) ? `${m.varenavn} · ${m.varenr}` : m.varenavn
                               }
                               sx={{ maxWidth: "100%" }}
                             />
@@ -1994,7 +1997,7 @@ export default function LagerbeholdningPage() {
                             <Checkbox edge="start" checked={valgt} tabIndex={-1} disableRipple sx={{ mr: 1 }} />
                             <ListItemText
                               primary={m.varenavn}
-                              secondary={/^(\d{5,7})$/.test(m.varenr) ? `Varenr ${m.varenr}` : undefined}
+                              secondary={erVarenr(m.varenr) ? `Varenr ${m.varenr}` : undefined}
                               primaryTypographyProps={{ fontWeight: 600 }}
                             />
                           </ListItemButton>

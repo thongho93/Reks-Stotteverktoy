@@ -35,6 +35,21 @@ export interface ParsedUttak {
 
 const DATE_RE = /(\d{1,2})\.(\d{1,2})\.(\d{2,4})/;
 
+// Varenummer (Farmalogg) har 3–7 siffer. De fleste har 6 eller 5, men rundt tusen eldre
+// preparater har 3–4 siffer (f.eks. 3750 = Enalapril Comp ratiopharm tab 100).
+// Navnet slik det står i uttakslisten kan ha varenummeret foran og pakningen bakerst
+// («3750 Enalapril Comp … 100 ENPAC»). Brukes når preparatet ikke finnes i katalogen og navnet
+// fra listen sendes videre som det er, f.eks. til Standardtekster.
+export const rensVarenavn = (navn: string, varenr?: string | null): string => {
+  let rent = navn.replace(/\s+/g, " ").trim();
+  const vnr = (varenr ?? "").trim();
+  if (vnr && rent.startsWith(`${vnr} `)) rent = rent.slice(vnr.length).trim();
+  rent = rent.replace(/\s+\d+\s*(?:STK|ENPAC|TBL|KAPS|DOSER?)\.?\s*$/i, "").trim();
+  return rent || navn.trim();
+};
+
+export const erVarenr = (tekst: string): boolean => /^\d{3,7}$/.test(tekst.trim());
+
 const parseDato = (text: string): Date | null => {
   const m = text.match(DATE_RE);
   if (!m) return null;
@@ -91,7 +106,7 @@ const parseDelimitedLine = (
     nameEnd = last - 2;
   }
 
-  const varenrIdx = fields.findIndex((f, i) => i > 0 && /^\d{5,7}$/.test(f));
+  const varenrIdx = fields.findIndex((f, i) => i > 0 && erVarenr(f));
   const varenr = varenrIdx >= 0 ? fields[varenrIdx] : null;
   const nameStart = varenrIdx >= 0 ? varenrIdx + 1 : 1;
   const varenavn = fields.slice(nameStart, nameEnd).join(" ").trim();
@@ -141,11 +156,12 @@ export const parseUttakLine = (line: string): ParsedUttak | null => {
   const dato = parseDato(cleaned);
   const datoText = datoMatch ? datoMatch[0] : "";
 
-  // Varenummer er første 5–7 sifrede tall ETTER datoen.
+  // Varenummeret står rett etter datoen og har 3–7 siffer. Finnes det ikke der, brukes første
+  // 5–7 sifrede tall senere på linja (som før), så vi ikke tar styrker som «500» for varenr.
   const afterDate = datoMatch
     ? cleaned.slice((datoMatch.index ?? 0) + datoMatch[0].length)
     : cleaned;
-  const varenrMatch = afterDate.match(/\b(\d{5,7})\b/);
+  const varenrMatch = afterDate.match(/^\s*(\d{3,7})(?=\s)/) ?? afterDate.match(/\b(\d{5,7})\b/);
   const varenr = varenrMatch ? varenrMatch[1] : null;
 
   // Resten etter varenummeret: varenavn + pakningsstørrelse + antall pakker + mengde.
