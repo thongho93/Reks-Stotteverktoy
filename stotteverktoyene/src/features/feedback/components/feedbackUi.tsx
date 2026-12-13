@@ -1,17 +1,18 @@
 import * as React from "react";
-import { Box, Typography } from "@mui/material";
+import { Alert, Box, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import BugReportRoundedIcon from "@mui/icons-material/BugReportRounded";
 import LightbulbRoundedIcon from "@mui/icons-material/LightbulbRounded";
 
 import {
   FEEDBACK_STATUS_COLOR,
+  FEEDBACK_STATUS_HELP,
   feedbackCategoryLabel,
   feedbackStatusLabel,
   type FeedbackCategory,
   type FeedbackStatus,
 } from "../types";
-import { useReadableColor } from "./feedbackUtils";
+import { looksLikePersonalNumber, useReadableColor } from "./feedbackUtils";
 
 /** Statusmerke: farget prikk og tekst på lys flate. */
 export function StatusPill({ status, small }: { status: FeedbackStatus; small?: boolean }) {
@@ -19,25 +20,37 @@ export function StatusPill({ status, small }: { status: FeedbackStatus; small?: 
   const readable = useReadableColor();
 
   return (
-    <Box
-      component="span"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 1,
-        borderRadius: 999,
-        px: small ? 1.25 : 1.5,
-        py: small ? 0.375 : 0.625,
-        fontSize: small ? 12 : 13,
-        fontWeight: 600,
-        whiteSpace: "nowrap",
-        color: readable(color),
-        bgcolor: alpha(color, 0.16),
-      }}
-    >
-      <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color }} />
-      {feedbackStatusLabel(status)}
-    </Box>
+    <Tooltip title={FEEDBACK_STATUS_HELP[status]} placement="top" describeChild>
+      <Box
+        component="span"
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 1,
+          borderRadius: 999,
+          px: small ? 1.25 : 1.5,
+          py: small ? 0.375 : 0.625,
+          fontSize: small ? 12 : 13,
+          fontWeight: 600,
+          whiteSpace: "nowrap",
+          color: readable(color),
+          bgcolor: alpha(color, 0.16),
+        }}
+      >
+        <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color }} />
+        {feedbackStatusLabel(status)}
+      </Box>
+    </Tooltip>
+  );
+}
+
+/** Advarsel når teksten ser ut til å inneholde et personnummer. Innspill er synlige for alle. */
+export function PersonalDataWarning({ text }: { text: string }) {
+  if (!looksLikePersonalNumber(text)) return null;
+  return (
+    <Alert severity="warning" sx={{ borderRadius: 2, py: 0 }}>
+      Dette ser ut som et personnummer. Innspill er synlige for alle, så fjern det før du sender.
+    </Alert>
   );
 }
 

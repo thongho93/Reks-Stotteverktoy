@@ -19,6 +19,7 @@ import {
   type FeedbackStatus,
 } from "../types";
 import FeedbackMessageList from "./FeedbackMessageList";
+import { PersonalDataWarning } from "./feedbackUi";
 import { FEEDBACK_ACCENT, describeFeedbackError } from "./feedbackUtils";
 
 type Me = { uid: string; name: string };
@@ -105,7 +106,7 @@ export default function FeedbackThread({
           viewerIsOwner={viewerIsOwner}
           newSince={newSince}
           comments={comments}
-          height={320}
+          maxHeight={320}
           onError={setSendError}
         />
 
@@ -134,8 +135,9 @@ export default function FeedbackThread({
               }
               value={draft}
               onChange={(e) => setDraft(e.target.value.slice(0, FEEDBACK_COMMENT_MAX_LENGTH))}
+              // Enter sender, Shift+Enter gir ny linje (likt som i hurtigfeltet). Ctrl/Cmd+Enter sender også.
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void send();
                 }
@@ -143,6 +145,10 @@ export default function FeedbackThread({
               inputProps={{ "aria-label": viewerIsOwner ? "Svar til bruker" : "Ny kommentar" }}
               InputProps={{ disableUnderline: true }}
             />
+            <Typography variant="caption" color="text.secondary">
+              Enter sender · Shift+Enter gir ny linje
+            </Typography>
+            <PersonalDataWarning text={draft} />
             <Stack direction="row" spacing={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
               {viewerIsOwner ? (
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>

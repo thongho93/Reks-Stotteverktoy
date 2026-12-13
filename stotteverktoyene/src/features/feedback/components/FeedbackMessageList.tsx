@@ -21,8 +21,8 @@ type Props = {
   newSince: number | null;
   /** Kommentarene under innspillet (null mens de hentes). */
   comments: FeedbackComment[] | null;
-  /** Høyden på meldingsboksen i px. Faller innholdet utenfor, scroller boksen. */
-  height: number;
+  /** Maks høyde på meldingsboksen i px. Er innholdet høyere, scroller boksen. */
+  maxHeight: number;
   /** Skjul alt når det ikke finnes meldinger (lukket kort), i stedet for «Ingen meldinger ennå». */
   hideWhenEmpty?: boolean;
   /** Vis overskriften «Samtale» med antall meldinger over boksen. */
@@ -54,9 +54,9 @@ function Avatar({ name, owner }: { name: string; owner: boolean }) {
 }
 
 /**
- * Samtalen under et innspill: eiers svar, statusendringer og kommentarer. Boksen har fast
- * høyde og scroller, slik at alle meldingene er synlige uten å åpne kortet. Den ruller til
- * den nyeste meldingen når listen endres.
+ * Samtalen under et innspill: eiers svar, statusendringer og kommentarer. Boksen vokser med
+ * innholdet opp til en maks høyde og scroller deretter, slik at alle meldingene er synlige
+ * uten å åpne kortet. Den ruller til den nyeste meldingen når listen endres.
  */
 export default function FeedbackMessageList({
   item,
@@ -64,7 +64,7 @@ export default function FeedbackMessageList({
   viewerIsOwner,
   newSince,
   comments,
-  height,
+  maxHeight,
   hideWhenEmpty = false,
   showTitle = false,
   onError,
@@ -123,7 +123,7 @@ export default function FeedbackMessageList({
         aria-label="Meldinger"
         tabIndex={0}
         sx={{
-          height,
+          maxHeight,
           overflowY: "auto",
           display: "flex",
           flexDirection: "column",

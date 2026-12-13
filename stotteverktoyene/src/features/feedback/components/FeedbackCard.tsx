@@ -29,7 +29,7 @@ import { feedbackPageLabel, FEEDBACK_STATUS_COLOR, type Feedback, type FeedbackC
 import FeedbackImages from "./FeedbackImages";
 import FeedbackProgress from "./FeedbackProgress";
 import FeedbackThread from "./FeedbackThread";
-import { CategoryChip, OutlineTag, StatusPill } from "./feedbackUi";
+import { CategoryChip, OutlineTag, PersonalDataWarning, StatusPill } from "./feedbackUi";
 import FeedbackMessageList from "./FeedbackMessageList";
 import {
   FEEDBACK_ACCENT,
@@ -47,7 +47,7 @@ const flash = keyframes`
   100% { box-shadow: 0 0 0 0 rgba(143, 59, 201, 0); }
 `;
 
-/** Fast høyde på meldingsboksen på det lukkede kortet. Flere meldinger scroller i boksen. */
+/** Maks høyde på meldingsboksen på det lukkede kortet. Flere meldinger scroller i boksen. */
 const COLLAPSED_MESSAGES_HEIGHT = 220;
 
 /** Maks høyde på innspillsteksten. Lengre tekst scroller i boksen, og «Vis mer» gir mer plass. */
@@ -444,7 +444,7 @@ export default function FeedbackCard({
               viewerIsOwner={viewerIsOwner}
               newSince={newSince}
               comments={comments}
-              height={COLLAPSED_MESSAGES_HEIGHT}
+              maxHeight={COLLAPSED_MESSAGES_HEIGHT}
               hideWhenEmpty
               showTitle
               onError={setError}
@@ -462,8 +462,9 @@ export default function FeedbackCard({
               placeholder="Skriv en kommentar eller svar …"
               value={quickDraft}
               onChange={(e) => setQuickDraft(e.target.value.slice(0, FEEDBACK_COMMENT_MAX_LENGTH))}
+              // Enter sender, Shift+Enter gir ny linje (likt som i samtalen). Ikke under tekstkomposisjon.
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void sendQuick();
                 }
@@ -490,6 +491,8 @@ export default function FeedbackCard({
             />
           </Box>
         )}
+
+        {!editing && !expanded && canComment && <PersonalDataWarning text={quickDraft} />}
 
         {!editing && (
           <Stack

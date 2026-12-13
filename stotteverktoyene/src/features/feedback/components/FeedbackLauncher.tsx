@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import { useFeedbackUpdates, useOwnerFeedbackAlerts } from "../hooks/useFeedbackUpdates";
+import { feedbackPageFromPath } from "../types";
 
 export const FEEDBACK_ROUTE = "/innspill";
 const OWNER_ROUTE = "/rekspert/feedbacks";
@@ -28,6 +29,7 @@ export default function FeedbackLauncher() {
   const location = useLocation();
   const { user, isOwner } = useFeedbackUser();
   const onFeedbackPage = location.pathname === FEEDBACK_ROUTE;
+  const pageParam = feedbackPageFromPath(location.pathname);
   const { unread: unreadRaw } = useFeedbackUpdates(user?.uid, !onFeedbackPage);
   // Nyeste oppdatering først, så du havner på det som skjedde sist.
   const unread = React.useMemo(
@@ -64,7 +66,10 @@ export default function FeedbackLauncher() {
               ? `${OWNER_ROUTE}?innspill=${ownerUnread[0].id}`
               : unread.length > 0
                 ? `${FEEDBACK_ROUTE}?innspill=${unread[0].id}`
-                : FEEDBACK_ROUTE
+                : // Uten noe nytt tar fanen med seg siden du kom fra, så skjemaet er forhåndsvalgt.
+                  pageParam
+                  ? `${FEEDBACK_ROUTE}?side=${encodeURIComponent(pageParam)}`
+                  : FEEDBACK_ROUTE
           )
         }
         sx={{

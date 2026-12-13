@@ -92,6 +92,24 @@ export function feedbackPageLabel(value: string): string {
   return FEEDBACK_PAGES.find((p) => p.value === value)?.label ?? value;
 }
 
+/** Kort forklaring av hva hver status betyr, vist som tooltip og i sidekolonnen. */
+export const FEEDBACK_STATUS_HELP: Record<FeedbackStatus, string> = {
+  ikke_behandlet: "Mottatt, men ikke sett på ennå.",
+  under_behandling: "Eier jobber med saken og kan stille spørsmål i samtalen.",
+  ferdig_behandlet: "Løst, eller besluttet at det ikke gjøres. Begrunnelsen står i samtalen.",
+};
+
+/**
+ * Siden i appen en rute tilhører («/standardtekster/…» → «/standardtekster»), eller null
+ * når den ikke hører til en av sidene brukeren kan knytte et innspill til.
+ */
+export function feedbackPageFromPath(pathname: string): string | null {
+  const match = FEEDBACK_PAGES.find(
+    (p) => p.value !== "__annet" && (pathname === p.value || pathname.startsWith(`${p.value}/`))
+  );
+  return match ? match.value : null;
+}
+
 export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
   ikke_behandlet: "#8A8F98",
   under_behandling: "#FFA726",

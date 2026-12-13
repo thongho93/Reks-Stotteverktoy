@@ -15,6 +15,22 @@ export function describeFeedbackError(context: string, err: unknown): string {
   return typeof code === "string" && code ? ` (${code})` : "";
 }
 
+/**
+ * Ser teksten ut til å inneholde et norsk fødsels- eller d-nummer (11 siffer)? Innspill er
+ * synlige for alle i appen, så brukeren advares før et personnummer sendes. Dagen kan være
+ * 1–31 (eller 41–71 for d-nummer), og måneden 1–12 (eller +40/+80 for h-nummer og testnummer).
+ */
+export function looksLikePersonalNumber(text: string): boolean {
+  for (const m of text.matchAll(/(?<!\d)(\d{2})(\d{2})(\d{2})[ -]?(\d{5})(?!\d)/g)) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    const dayOk = (day >= 1 && day <= 31) || (day >= 41 && day <= 71);
+    const monthOk = (month >= 1 && month <= 12) || (month >= 41 && month <= 52) || (month >= 81 && month <= 92);
+    if (dayOk && monthOk) return true;
+  }
+  return false;
+}
+
 export function formatDateTime(ms: number): string {
   if (!ms) return "";
   return new Date(ms).toLocaleString("nb-NO", { dateStyle: "short", timeStyle: "short" });
