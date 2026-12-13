@@ -159,6 +159,33 @@ export const gruppeStyrke = (gruppe: UttakGruppe): { verdi: number; enhet: strin
       extractStyrke(gruppe.uttak.find((u) => u.varenavn)?.varenavn.toLowerCase() ?? ""),
   );
 
+const foldNavn = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/ø/g, "o")
+    .replace(/æ/g, "ae")
+    .replace(/å/g, "a")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+const felles = (a: string, b: string, fraSlutt: boolean): number => {
+  let n = 0;
+  while (n < a.length && n < b.length && (fraSlutt ? a[a.length - 1 - n] === b[b.length - 1 - n] : a[n] === b[n])) n++;
+  return n;
+};
+
+/**
+ * Ligner det første ordet i et preparatnavn («Estradiol Hexal …») på et virkestoff
+ * («Østradiol»)? Brukes som forsiktig reserve når FEST ikke kjenner preparatet og
+ * ATC dermed mangler. Generika oppkalles etter virkestoffet; merkenavn gir ingen treff.
+ */
+export const navnLignerVirkestoff = (varenavn: string, virkestoff: string): boolean => {
+  const ord = foldNavn(varenavn.trim().split(/\s+/)[0] ?? "");
+  const stoff = foldNavn(virkestoff.trim().split(/\s+/)[0] ?? "");
+  if (ord.length < 6 || stoff.length < 6) return false;
+  return felles(ord, stoff, false) >= 6 || felles(ord, stoff, true) >= 6;
+};
+
 /**
  * Omregningsfaktor for å legge en gruppe inn i en annen: antall enheter av `fra`
  * uttrykt i enheter av `til` (10 mg-tabletter inn i 5 mg-gruppe → 2). 1 når

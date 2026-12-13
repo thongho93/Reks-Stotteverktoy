@@ -31,6 +31,9 @@ export interface ParsedUttak {
   // Settes når uttaket er slått sammen med en gruppe av annen styrke: mengden
   // ganges med faktoren (styrke ÷ målgruppas styrke) i beregningen. Mangler = 1.
   omregningsfaktor?: number;
+  // Stabil id (dato, varenr, navn, mengde + løpenummer) som settes av siden, brukt til å
+  // ta enkeltuttak ut av beregningen. Følger med når uttaket kopieres ved sammenslåing.
+  id?: string;
 }
 
 const DATE_RE = /(\d{1,2})\.(\d{1,2})\.(\d{2,4})/;
