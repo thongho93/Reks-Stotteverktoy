@@ -139,13 +139,13 @@ const FORM_WORDS = [
 const GLUED_UNITS = "mg|g|µg|ug|mcg|mikrog|mikrogram|ng|mmol|ml|IE|iu|MBq|kBq|GBq|mikroliter";
 
 /**
- * Samme skrivemåte på styrken uansett kilde: «7,5mg» blir «7,5 mg», «75mcg» blir «75 mikrog»
+ * Samme skrivemåte på styrken uansett kilde: «7,5mg» blir «7,5 mg», «75 mikrog» og «75mikrog» blir «75 mcg»
  * og «/24t» blir «/24 timer». FEST-navn har allerede denne skrivemåten og berøres ikke.
  */
 function normalizeStrengthText(value: string): string {
   return value
     .replace(new RegExp(`(\\d)(?=(?:${GLUED_UNITS})(?![\\p{L}\\p{N}]))`, "giu"), "$1 ")
-    .replace(/(?<![\p{L}\p{N}])mcg(?![\p{L}\p{N}])/giu, "mikrog")
+    .replace(/(?<![\p{L}\p{N}])mikrog(?:ram)?(?![\p{L}\p{N}])/giu, "mcg")
     .replace(/\/(\d+)\s*t(?![\p{L}\p{N}])/giu, "/$1 timer")
     .replace(/\/t(?![\p{L}\p{N}])/giu, "/time");
 }
