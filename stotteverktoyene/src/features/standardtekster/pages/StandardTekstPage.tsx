@@ -2304,6 +2304,9 @@ export default function StandardTekstPage() {
 
       if (clearOnCopy) {
         clearPreparats();
+        // Produsent og størrelse gjelder bare for denne teksten. Auto vnr og «Tøm etter kopi» beholdes.
+        setIncludeManufacturerInPreparatText(false);
+        setIncludePackSizeInPreparatText(false);
         setVirkestoffByKey({});
         setFormuleringByPreparatKey({});
 
@@ -2352,6 +2355,8 @@ export default function StandardTekstPage() {
 
         if (clearOnCopy) {
           clearPreparats();
+          setIncludeManufacturerInPreparatText(false);
+          setIncludePackSizeInPreparatText(false);
           setVirkestoffByKey({});
           setFormuleringByPreparatKey({});
 

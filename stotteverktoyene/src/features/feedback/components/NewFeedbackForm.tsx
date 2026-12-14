@@ -20,7 +20,7 @@ import LightbulbRoundedIcon from "@mui/icons-material/LightbulbRounded";
 import { feedbackApi, FEEDBACK_MAX_LENGTH } from "../services/feedbackApi";
 import { FEEDBACK_PAGES, type Feedback, type FeedbackCategory } from "../types";
 import ImagePicker from "./ImagePicker";
-import { StatusPill } from "./feedbackUi";
+import { PersonalDataWarning, StatusPill } from "./feedbackUi";
 import { FEEDBACK_ACCENT, useReadableColor } from "./feedbackUtils";
 
 type Props = {
@@ -31,6 +31,8 @@ type Props = {
   similar: Feedback[];
   /** Åpner et av dem i lista, så brukeren kan kommentere der. */
   onOpenSimilar: (id: string) => void;
+  /** Siden skjemaet er forhåndsvalgt til, f.eks. siden brukeren kom fra. */
+  defaultPagePath?: string;
 };
 
 const TYPES: Array<{
@@ -48,11 +50,11 @@ const TYPES: Array<{
  * Nytt innspill. Står alltid øverst i lista som et felt med to store knapper; et trykk
  * åpner skjemaet på stedet.
  */
-export default function NewFeedbackForm({ author, onDraftChange, similar, onOpenSimilar }: Props) {
+export default function NewFeedbackForm({ author, onDraftChange, similar, onOpenSimilar, defaultPagePath }: Props) {
   const readable = useReadableColor();
   const [open, setOpen] = React.useState(false);
   const [category, setCategory] = React.useState<FeedbackCategory>("bug");
-  const [pagePath, setPagePath] = React.useState("__annet");
+  const [pagePath, setPagePath] = React.useState(defaultPagePath ?? "__annet");
   const [message, setMessage] = React.useState("");
   const [images, setImages] = React.useState<File[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
@@ -266,6 +268,8 @@ export default function NewFeedbackForm({ author, onDraftChange, similar, onOpen
             }}
             helperText={`${message.length}/${FEEDBACK_MAX_LENGTH}`}
           />
+
+          <PersonalDataWarning text={message} />
 
           {similar.length > 0 && (
             <Box

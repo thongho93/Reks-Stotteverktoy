@@ -23,7 +23,9 @@ import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import { collection, getDocs } from "firebase/firestore";
 
-import { db } from "../../../firebase/firebase";
+import { auth, db } from "../../../firebase/firebase";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
+import { buildMockTextUsage } from "../lib/devMockUsage";
 import { standardTeksterApi } from "../../standardtekster/services/standardTeksterApi";
 import type { StandardTekst } from "../../standardtekster/types";
 import {
@@ -183,10 +185,13 @@ export default function StandardtekstStatistikkPage() {
     setError(null);
 
     try {
-      const [texts, totals] = await Promise.all([
+      // Kun dev: fake admin uten Firebase-bruker får oppdiktet bruk i stedet for usage_daily.
+      const useMock = DEV_ADMIN && !auth.currentUser;
+      const [texts, fetched] = await Promise.all([
         standardTeksterApi.fetchAll(),
-        fetchUsageByText(dateKeys),
+        useMock ? Promise.resolve(null) : fetchUsageByText(dateKeys),
       ]);
+      const totals = fetched ?? buildMockTextUsage(texts.map((text) => text.id), dateKeys);
 
       if (isStale()) return;
 

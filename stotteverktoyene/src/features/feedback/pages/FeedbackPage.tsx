@@ -13,7 +13,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import FeedbackCard from "../components/FeedbackCard";
 import FeedbackThemeProvider from "../components/FeedbackThemeProvider";
 import { FEEDBACK_ACCENT, formatDate, useReadableColor } from "../components/feedbackUtils";
@@ -37,7 +37,7 @@ const ALL = "__alle__";
  * og slette. Svar og statusendringer skjer i samme felt, i samtalen under innspillet.
  */
 export default function FeedbackPage() {
-  const { user, firstName } = useAuthUser();
+  const { user, firstName } = useFeedbackUser();
   const readable = useReadableColor();
 
   const [items, setItems] = React.useState<Feedback[]>([]);
@@ -135,11 +135,15 @@ export default function FeedbackPage() {
           ? list.length
             ? `Eldste: ${oldest(list)}`
             : "Ingenting venter"
-          : s.value === "ferdig_behandlet"
+          : s.value === "ferdig_behandlet" || s.value === "avvist"
             ? list.length
               ? `Siste: ${latest(list)}`
               : "–"
-            : `${list.length} pågår`;
+            : s.value === "planlagt"
+              ? list.length
+                ? `${list.length} i køen`
+                : "–"
+              : `${list.length} pågår`;
       return { status: s.value, label: s.label, count: list.length, hint };
     });
   }, [items]);
@@ -181,7 +185,7 @@ export default function FeedbackPage() {
             <Box
               sx={{
                 display: "grid",
-                gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" },
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)", lg: "repeat(5, 1fr)" },
                 gap: 1.75,
               }}
             >

@@ -23,6 +23,7 @@ import {
   Menu,
   MenuItem,
   Paper,
+  Snackbar,
   Stack,
   Switch,
   Table,
@@ -36,15 +37,16 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import AddIcon from "@mui/icons-material/Add";
 import CloseIcon from "@mui/icons-material/Close";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
-import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
@@ -53,8 +55,9 @@ import ContentPasteIcon from "@mui/icons-material/ContentPaste";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 
 import { pageFrameSx } from "../../../app/pageLayout";
+import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
-import { parseUttakInput } from "../lib/parse";
+import { erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
 import {
   beregnVare,
   finnGruppeMaal,
@@ -63,6 +66,9 @@ import {
   fromDateInputValue,
   groupByVare,
   slaaSammenGrupper,
+  navnLignerVirkestoff,
+  doseUgyldig,
+  parseDose,
   styrkeFaktor,
   toDateInputValue,
   type VareBeregning,
@@ -70,6 +76,8 @@ import {
 } from "../lib/calc";
 import {
   buildVirkestoffResolver,
+  lastVarenrOppslag,
+  type VarenrOppslag,
   type FestMed,
   type VirkestoffResolver,
 } from "../lib/festVirkestoff";
@@ -123,6 +131,10 @@ const formatTall = (n: number): string => {
   return String(rounded).replace(".", ",");
 };
 
+// Styrker regnes internt om til mg. Små verdier vises i mikrog (0,075 mg → 75 mikrog).
+const visStyrke = (s: { verdi: number; enhet: string }): string =>
+  s.enhet === "mg" && s.verdi < 1 ? `${formatTall(s.verdi * 1000)} mikrog` : `${formatTall(s.verdi)} ${s.enhet}`;
+
 // Doseringsperioder. Ukentlig/månedlig/intervall-dosering regnes om til et
 // gjennomsnittlig dagsforbruk (antall ÷ dager i perioden) som beregningen bruker.
 // "egendefinert" lar brukeren oppgi et fritt intervall (hver N. dag/uke/måned).
@@ -159,7 +171,7 @@ const sumVarierendeDoser = (linjer: DoseLinje[]): number | null => {
   let sum = 0;
   let harGyldig = false;
   for (const l of linjer) {
-    const a = Number((l.antall ?? "").trim().replace(",", "."));
+    const a = parseDose(l.antall ?? "") ?? Number.NaN;
     const d = Number((l.dager ?? "").trim().replace(",", "."));
     if (Number.isFinite(a) && a > 0 && Number.isFinite(d) && d > 0) {
       sum += a * d;
@@ -473,6 +485,17 @@ export default function LagerbeholdningPage() {
     valgt: string[];
   } | null>(null);
   const [flereMeny, setFlereMeny] = useState<{ anchor: HTMLElement; key: string } | null>(null);
+  // Uttak som er tatt ut av beregningen (id-er). Linjene blir stående i listen og kan gjenopprettes.
+  const [fjernede, setFjernede] = useState<ReadonlySet<string>>(() => new Set());
+  // Rå tekst i stedet for uttakslisten, for å rette opp innlimt tekst for hånd.
+  const [redigerTekst, setRedigerTekst] = useState(false);
+  // Smale skjermer: innlesingspanelet ligger over resultatene og foldes sammen etter innliming.
+  const smal = useMediaQuery("(max-width:1199.95px)");
+  const [sammenfoldet, setSammenfoldet] = useState(false);
+  const autoSammenfoldetRef = useRef(false);
+  // Legemiddelkort: åpne/lukkede. Standard er åpne ved få legemidler og lukkede ved mange.
+  const [kortApen, setKortApen] = useState<Record<string, boolean>>({});
+  const [angre, setAngre] = useState<{ ids: string[]; tekst: string } | null>(null);
 
   // Auto-lim inn: kopier uttakshistorikk i Reks og alt-tab tilbake – blokken
   // limes automatisk inn når feltet er aktivt, uten manuell Ctrl+V.
@@ -509,31 +532,92 @@ export default function LagerbeholdningPage() {
     extract: extractUttakBlock,
   });
 
+  // Ctrl + V uten fokus i et felt limer uttakene rett inn. Innliming i felt (dose, dato,
+  // tekstfeltene) gjør det de alltid har gjort.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const mal = e.target as HTMLElement | null;
+      if (mal?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      const blokk = extractUttakBlock(e.clipboardData?.getData("text") ?? "");
+      if (!blokk) return;
+      e.preventDefault();
+      appendUttak(blokk);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [extractUttakBlock, appendUttak]);
+
   const referansedato = useMemo(
     () => fromDateInputValue(referansedatoInput) ?? new Date(),
     [referansedatoInput],
   );
 
-  // FEST-katalogen lastes lazy (≈2,5 MB) og brukes til å gruppere uttak på
-  // virkestoff. Til den er klar grupperes det per varenummer som fallback.
-  const [resolver, setResolver] = useState<VirkestoffResolver | null>(null);
+  // Virkestoff og ATC slås opp i en liten ferdig bygd indeks på varenummer (≈350 kB). Hele
+  // FEST-katalogen (≈2,5 MB) lastes bare når et uttak mangler varenummer eller ikke finnes i
+  // indeksen. Til oppslagene er klare grupperes det per varenummer.
+  const [varenrOppslag, setVarenrOppslag] = useState<VarenrOppslag | null>(null);
+  const [indeksFerdig, setIndeksFerdig] = useState(false);
+  const [festResolver, setFestResolver] = useState<VirkestoffResolver | null>(null);
+  const festStartetRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    import("../../fest/meds.json")
-      .then((mod) => {
-        if (cancelled) return;
-        const meds = ((mod as { default?: FestMed[] }).default ?? mod) as FestMed[];
-        setResolver(() => buildVirkestoffResolver(meds));
+    lastVarenrOppslag()
+      .then((oppslag) => {
+        if (!cancelled) setVarenrOppslag(() => oppslag);
       })
       .catch(() => {
-        /* Fallback til varenr-gruppering hvis katalogen ikke kan lastes. */
+        /* Uten indeks brukes FEST direkte (se under). */
+      })
+      .finally(() => {
+        if (!cancelled) setIndeksFerdig(true);
       });
     return () => {
       cancelled = true;
     };
   }, []);
+  const resolver = useMemo<VirkestoffResolver | null>(() => {
+    if (!varenrOppslag && !festResolver) return null;
+    return (navn, varenr) =>
+      (varenr ? (varenrOppslag?.(varenr) ?? null) : null) ?? festResolver?.(navn, varenr) ?? null;
+  }, [varenrOppslag, festResolver]);
 
-  const uttak = useMemo(() => parseUttakInput(input), [input]);
+  const uttakAlle = useMemo(() => {
+    const antall = new Map<string, number>();
+    return parseUttakInput(input).map((u) => {
+      const base = `${u.datoText}|${u.varenr ?? ""}|${u.varenavn}|${u.mengde ?? ""}|${u.annullert ? 1 : 0}`;
+      const n = antall.get(base) ?? 0;
+      antall.set(base, n + 1);
+      return { ...u, id: `${base}#${n}` };
+    });
+  }, [input]);
+  const uttak = useMemo(
+    () => uttakAlle.filter((u) => !u.id || !fjernede.has(u.id)),
+    [uttakAlle, fjernede],
+  );
+  // Linjer som ikke kunne tolkes, og uttak som mangler dato/mengde, er ikke med i beregningen.
+  const avvisteLinjer = useMemo(() => finnAvvisteUttak(input), [input]);
+  const ufullstendige = useMemo(
+    () => uttakAlle.filter((u) => (!u.id || !fjernede.has(u.id)) && (u.dato == null || u.mengde == null)),
+    [uttakAlle, fjernede],
+  );
+  const [visAvviste, setVisAvviste] = useState(false);
+  // FEST lastes først når indeksen ikke kjenner alle varenummerne i innlimingen.
+  useEffect(() => {
+    if (!indeksFerdig || festStartetRef.current || uttakAlle.length === 0) return;
+    const mangler = uttakAlle.some((u) => !(u.varenr && varenrOppslag?.(u.varenr)));
+    if (!mangler) return;
+    festStartetRef.current = true;
+    import("../../fest/meds.json")
+      .then((mod) => {
+        const meds = ((mod as { default?: FestMed[] }).default ?? mod) as FestMed[];
+        setFestResolver(() => buildVirkestoffResolver(meds));
+      })
+      .catch(() => {
+        /* Fallback til varenr-gruppering hvis katalogen ikke kan lastes. */
+      });
+  }, [indeksFerdig, uttakAlle, varenrOppslag]);
+  // Alle uttak (også fjernede) gruppert til visning i listen til venstre.
+  const grupperAlle = useMemo(() => groupByVare(uttakAlle, resolver), [uttakAlle, resolver]);
   const grupperAuto = useMemo(() => groupByVare(uttak, resolver), [uttak, resolver]);
   const grupper = useMemo(
     () => slaaSammenGrupper(grupperAuto, sammenslaing),
@@ -559,9 +643,8 @@ export default function LagerbeholdningPage() {
         dager = VARIERENDE_GRUNN.find((g) => g.value === grunn)?.dager ?? 7;
         dose = sumVarierendeDoser(doseLinjerByVare[key] ?? []);
       } else {
-        const raw = doseByVare[key]?.trim().replace(",", ".");
-        const doseNum = raw ? Number(raw) : null;
-        dose = doseNum != null && Number.isFinite(doseNum) ? doseNum : null;
+        const doseNum = parseDose(doseByVare[key] ?? "");
+        dose = doseNum != null && doseNum > 0 ? doseNum : null;
         dager = periodeDager(periode, egendagerByVare[key] ?? "", egenEnhetByVare[key] ?? "dag");
       }
 
@@ -602,6 +685,8 @@ export default function LagerbeholdningPage() {
 
   const resetAll = useCallback(() => {
     setInput("");
+    setKortApen({});
+    setSammenfoldet(false);
     setDoseByVare({});
     setPeriodeByVare({});
     setEgendagerByVare({});
@@ -612,8 +697,30 @@ export default function LagerbeholdningPage() {
     setStyrkeByVare({});
     setSammenslaing({});
     setOpenHistorikk({});
+    setFjernede(new Set());
+    setRedigerTekst(false);
+    setAngre(null);
     setReferansedatoInput(toDateInputValue(new Date()));
   }, []);
+
+  const endreUttak = useCallback((ids: string[], fjern: boolean) => {
+    setFjernede((prev) => {
+      const neste = new Set(prev);
+      for (const id of ids) {
+        if (fjern) neste.add(id);
+        else neste.delete(id);
+      }
+      return neste;
+    });
+  }, []);
+
+  // Tar et helt legemiddel (også slått sammen) ut av beregningen, med mulighet til å angre.
+  const fjernLegemiddel = (b: VareBeregning) => {
+    const ids = (grupper.get(b.key)?.uttak ?? []).map((u) => u.id).filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    endreUttak(ids, true);
+    setAngre({ ids, tekst: `${b.varenavn} er fjernet fra beregningen.` });
+  };
 
   // Åpner en standardtekst (matchet på tittel) med preparat forhåndsutfylt.
   // Preparatet slås opp på varenummer i samme katalog som preparatsøket i
@@ -646,12 +753,15 @@ export default function LagerbeholdningPage() {
         let text = (m.varenavn ?? "").trim();
         let formulering = "";
         const vnr = (m.varenr ?? "").replace(/\D/g, "");
+        let formatted = "";
         if (vnr) {
           const hit = meds.find((x) => String(x.farmaloggNumber ?? "").replace(/\D/g, "") === vnr);
-          const formatted = hit ? formatPreparatForTemplate(hit) : "";
+          formatted = hit ? formatPreparatForTemplate(hit) : "";
           if (formatted) text = formatted;
           if (hit) formulering = deriveFormuleringBase(hit);
         }
+        // Ingen katalogtreff: send navnet fra listen, men uten varenummer foran og pakning bakerst.
+        if (!formatted) text = rensVarenavn(text, vnr);
         // Formulering utledes fra preparatnavnet hvis katalogen ikke ga treff.
         // Flytende preparat doseres i ml.
         if (m.erFlytende ?? b.erFlytende) formulering = "ml";
@@ -721,6 +831,7 @@ export default function LagerbeholdningPage() {
       // Ctrl+S (Windows) / Cmd+S (Mac) -> fokuser Uttakshistorikk-feltet.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
+        setSammenfoldet(false);
         const el = uttakInputRef.current;
         if (el) {
           el.focus();
@@ -739,7 +850,38 @@ export default function LagerbeholdningPage() {
 
   const dark = baseTheme.palette.mode === "dark";
   const harInput = input.trim().length > 0;
+  const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
+  const panelLukket = smal && harResultat && sammenfoldet;
+  useEffect(() => {
+    if (!harResultat) {
+      autoSammenfoldetRef.current = false;
+      return;
+    }
+    if (smal && !autoSammenfoldetRef.current) {
+      autoSammenfoldetRef.current = true;
+      setSammenfoldet(true);
+    }
+  }, [harResultat, smal]);
+
+  const kortErApent = (key: string) => kortApen[key] ?? visning.length <= 3;
+  const settAlleKort = (apen: boolean) =>
+    setKortApen(Object.fromEntries(visning.map((v) => [v.key, apen])));
+  const gaaTilKort = (key: string) => {
+    setKortApen((prev) => ({ ...prev, [key]: true }));
+    window.setTimeout(() => scrollTilKort(key), 250);
+  };
+
+  const limInnFraUtklippstavle = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const blokk = extractUttakBlock(text);
+      if (blokk) appendUttak(blokk);
+      else uttakInputRef.current?.focus();
+    } catch {
+      uttakInputRef.current?.focus();
+    }
+  };
 
   // Teller hver gang en lagerliste blir analysert (uten å logge innholdet).
   const harLoggetAnalyseRef = useRef(false);
@@ -799,7 +941,7 @@ export default function LagerbeholdningPage() {
 
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
             <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-              <strong>Uttakshistorikk</strong>: Ctrl + S · <strong>Nullstill</strong>: Escape
+              <strong>Lim inn</strong>: Ctrl + V · <strong>Nullstill</strong>: Escape
             </Typography>
 
             <Button
@@ -866,15 +1008,74 @@ export default function LagerbeholdningPage() {
               top: { lg: 16 },
             }}
           >
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <Typography sx={{ fontSize: 15, fontWeight: 600 }}>Uttakshistorikk</Typography>
-              {uttak.length > 0 && (
-                <Typography variant="caption" color="text.secondary">
-                  {uttak.length} uttak funnet
+            <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1 }}>
+              <Typography sx={{ fontSize: 15, fontWeight: 600, whiteSpace: "nowrap" }}>Uttakshistorikk</Typography>
+              {uttakAlle.length > 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                  {fjernede.size > 0
+                    ? `${uttak.length} av ${uttakAlle.length} uttak`
+                    : `${uttakAlle.length} uttak`}
                 </Typography>
+              )}
+              {smal && harResultat && (
+                <Button
+                  size="small"
+                  variant="text"
+                  color="inherit"
+                  aria-expanded={!panelLukket}
+                  onClick={() => setSammenfoldet((v) => !v)}
+                  endIcon={panelLukket ? <ExpandMoreIcon /> : <ExpandLessIcon />}
+                  sx={{ textTransform: "none", minWidth: 0, px: 0.75, fontSize: 12.5, ml: "auto" }}
+                >
+                  {panelLukket ? "Vis uttak" : "Skjul"}
+                </Button>
               )}
             </Box>
 
+            <Collapse in={!panelLukket} timeout="auto" sx={{ mt: panelLukket ? -2 : 0 }}>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+
+            {uttakAlle.length > 0 && (
+              <Button
+                size="small"
+                variant="text"
+                color="inherit"
+                onClick={() => setRedigerTekst((v) => !v)}
+                sx={{ textTransform: "none", alignSelf: "flex-start", mt: -1, mb: -0.5, px: 0.75, fontSize: 12.5 }}
+              >
+                {redigerTekst ? "Ferdig – vis liste" : "Rediger som tekst"}
+              </Button>
+            )}
+            {visListe && (
+              <>
+                <UttakListe
+                  grupper={grupperAlle}
+                  fjernede={fjernede}
+                  referansedato={referansedato}
+                  onEndre={endreUttak}
+                />
+                <TextField
+                  inputRef={uttakInputRef}
+                  value=""
+                  onChange={() => {}}
+                  placeholder="Lim inn flere uttak her (Ctrl + V)"
+                  multiline
+                  minRows={2}
+                  fullWidth
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const blokk = extractUttakBlock(e.clipboardData.getData("text"));
+                    if (blokk) appendUttak(blokk);
+                  }}
+                  onFocus={() => setIsUttakFocused(true)}
+                  onBlur={() => setIsUttakFocused(false)}
+                  InputProps={{ sx: { fontSize: 12.5, borderRadius: "6px" } }}
+                  inputProps={{ "aria-label": "Lim inn flere uttak" }}
+                  sx={{ "& fieldset": { borderStyle: "dashed" } }}
+                />
+              </>
+            )}
+            {!visListe && (
             <TextField
               placeholder={eksempel}
               inputRef={uttakInputRef}
@@ -892,37 +1093,8 @@ export default function LagerbeholdningPage() {
               InputProps={{ sx: { fontSize: 13, borderRadius: "6px" } }}
               inputProps={{ "aria-label": "Uttakshistorikk" }}
             />
+            )}
 
-            {!harInput && (
-              <Button
-                variant="contained"
-                disableElevation
-                startIcon={<ContentPasteIcon />}
-                onClick={async () => {
-                  try {
-                    const text = await navigator.clipboard.readText();
-                    const blokk = extractUttakBlock(text);
-                    if (blokk) appendUttak(blokk);
-                    else uttakInputRef.current?.focus();
-                  } catch {
-                    uttakInputRef.current?.focus();
-                  }
-                }}
-                sx={{ textTransform: "none", borderRadius: "6px", height: 44, fontWeight: 600 }}
-              >
-                Lim inn fra utklippstavle
-              </Button>
-            )}
-            {!harInput && (
-              <Button
-                variant="text"
-                size="small"
-                onClick={() => setInput(eksempel)}
-                sx={{ textTransform: "none", fontWeight: 600 }}
-              >
-                Sett inn eksempel
-              </Button>
-            )}
 
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5 }}>
               <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Auto-lim inn</Typography>
@@ -956,12 +1128,63 @@ export default function LagerbeholdningPage() {
             >
               Nullstill alt
             </Button>
+              </Box>
+            </Collapse>
           </Paper>
 
           {/* Høyre: resultater */}
           <Box component="main" sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            {(avvisteLinjer.length > 0 || ufullstendige.length > 0) && (
+              <Box
+                role="alert"
+                sx={{
+                  borderRadius: "8px",
+                  px: 2,
+                  py: 1.25,
+                  border: `1px solid ${alpha("#F5A623", 0.55)}`,
+                  backgroundColor: alpha("#F5A623", dark ? 0.12 : 0.1),
+                }}
+              >
+                <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+                  <Typography variant="body2" sx={{ flex: "1 1 320px" }}>
+                    <strong>
+                      {avvisteLinjer.length + ufullstendige.length === 1
+                        ? "1 uttak er ikke med i beregningen."
+                        : `${avvisteLinjer.length + ufullstendige.length} uttak er ikke med i beregningen.`}
+                    </strong>{" "}
+                    {avvisteLinjer.length > 0 &&
+                      `${avvisteLinjer.length} kunne ikke tolkes. `}
+                    {ufullstendige.length > 0 &&
+                      `${ufullstendige.length} mangler dato eller mengde. `}
+                    Beholdningen kan bli for høy eller lav, så sjekk linjene.
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => setVisAvviste((v) => !v)}
+                    sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px" }}
+                  >
+                    {visAvviste ? "Skjul linjene" : "Vis linjene"}
+                  </Button>
+                </Box>
+                <Collapse in={visAvviste} unmountOnExit>
+                  <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5, fontSize: 12.5 }}>
+                    {[...avvisteLinjer, ...ufullstendige.map((u) => u.raw)].map((linje, i) => (
+                      <li key={i} style={{ overflowWrap: "anywhere" }}>
+                        {linje.replace(/\s+/g, " ").trim().slice(0, 160)}
+                      </li>
+                    ))}
+                  </Box>
+                </Collapse>
+              </Box>
+            )}
             {!harResultat ? (
-              harInput ? (
+              harInput && uttakAlle.length > 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  Alle uttak er fjernet fra beregningen. Ta dem med igjen i listen til venstre.
+                </Typography>
+              ) : harInput ? (
                 <Typography variant="body2" color="error">
                   Klarte ikke å tolke noen uttakslinjer. Sjekk at hver linje har dato, varenummer og
                   mengde.
@@ -994,6 +1217,46 @@ export default function LagerbeholdningPage() {
                     </Typography>
                   </Box>
                   <Box
+                    sx={{
+                      width: "100%",
+                      maxWidth: 860,
+                      border: "2px dashed",
+                      borderColor: alpha(TEAL, 0.5),
+                      borderRadius: "10px",
+                      py: 3.5,
+                      px: 2,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 1.25,
+                      backgroundColor: alpha(TEAL, dark ? 0.06 : 0.04),
+                    }}
+                  >
+                    <ContentPasteIcon sx={{ fontSize: 30, color: dark ? "#5FD3C6" : "#0B7F72" }} />
+                    <Typography sx={{ fontSize: 17, fontWeight: 600 }}>Trykk Ctrl + V her på siden</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Kopier uttakshistorikken fra Reks, eller lim inn fra utklippstavlen med knappen.
+                    </Typography>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1.5, mt: 0.5 }}>
+                      <Button
+                        variant="contained"
+                        disableElevation
+                        startIcon={<ContentPasteIcon />}
+                        onClick={limInnFraUtklippstavle}
+                        sx={{ textTransform: "none", borderRadius: "6px", height: 42, fontWeight: 600 }}
+                      >
+                        Lim inn fra utklippstavle
+                      </Button>
+                      <Button
+                        variant="text"
+                        onClick={() => setInput(eksempel)}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                      >
+                        Sett inn eksempel
+                      </Button>
+                    </Box>
+                  </Box>
+                  <Box
                     component="ol"
                     sx={{
                       listStyle: "none",
@@ -1010,7 +1273,7 @@ export default function LagerbeholdningPage() {
                     {[
                       {
                         t: "Lim inn",
-                        d: "Kopier fra Reks og trykk Ctrl + S, eller slå på auto-lim inn.",
+                        d: "Kopier fra Reks og trykk Ctrl + V hvor som helst på siden, eller slå på auto-lim inn.",
                       },
                       {
                         t: "Oppgi dosering",
@@ -1068,7 +1331,7 @@ export default function LagerbeholdningPage() {
                     gap: 1.5,
                   }}
                 >
-                  <Typography variant="h2" sx={{ m: 0, fontSize: 18, fontWeight: 600 }}>
+                  <Typography variant="h2" sx={{ m: 0, fontSize: 18, fontWeight: 600, flex: "1 1 auto" }}>
                     {visning.length} {visning.length === 1 ? "legemiddel" : "legemidler"}
                   </Typography>
                   <ToggleButtonGroup
@@ -1086,6 +1349,17 @@ export default function LagerbeholdningPage() {
                       <ToggleButton value="hastegrad">Hastegrad</ToggleButton>
                     </Tooltip>
                   </ToggleButtonGroup>
+                  {visning.length > 1 && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      onClick={() => settAlleKort(!visning.every((v) => kortErApent(v.key)))}
+                      sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                      {visning.every((v) => kortErApent(v.key)) ? "Lukk alle" : "Åpne alle"}
+                    </Button>
+                  )}
                 </Box>
 
                 {/* Hurtigoversikt: alle legemidler på én linje */}
@@ -1146,7 +1420,7 @@ export default function LagerbeholdningPage() {
                                   href={`#kort-${b.key}`}
                                   onClick={(e) => {
                                     e.preventDefault();
-                                    scrollTilKort(b.key);
+                                    gaaTilKort(b.key);
                                   }}
                                   sx={{ color: "text.primary", fontWeight: 600, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}
                                 >
@@ -1155,7 +1429,7 @@ export default function LagerbeholdningPage() {
                                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                                   {b.merged
                                     ? `${b.members.length} preparater slått sammen`
-                                    : /^(\d{5,7})$/.test(b.varenr)
+                                    : erVarenr(b.varenr)
                                       ? `Varenr ${b.varenr}`
                                       : `${b.antallUttak} uttak`}
                                 </Typography>
@@ -1177,6 +1451,12 @@ export default function LagerbeholdningPage() {
                                       inputRef={(el: HTMLInputElement | null) => {
                                         doseInputRefs.current[b.key] = el;
                                       }}
+                                      error={doseUgyldig(doseByVare[b.key])}
+                                      title={
+                                        doseUgyldig(doseByVare[b.key])
+                                          ? "Skriv et tall, f.eks. 1, 0,5, 1/2 eller ½"
+                                          : undefined
+                                      }
                                       inputProps={{
                                         inputMode: "decimal",
                                         "aria-label": `Dose for ${b.varenavn}`,
@@ -1184,6 +1464,7 @@ export default function LagerbeholdningPage() {
                                       sx={{
                                         width: 56,
                                         "& .MuiOutlinedInput-root": { borderRadius: "6px" },
+                                        "& .MuiOutlinedInput-root.Mui-error fieldset": { borderColor: "error.main" },
                                         "& input": { py: 0.5, px: 1, fontSize: 13, fontWeight: 600, textAlign: "center" },
                                         "& input::placeholder": { fontSize: 12, fontWeight: 400, opacity: 0.6 },
                                       }}
@@ -1220,10 +1501,19 @@ export default function LagerbeholdningPage() {
                                     Svar
                                   </Button>
                                 )}
+                                <Tooltip title="Fjern fra beregningen">
+                                  <IconButton
+                                    size="small"
+                                    aria-label={`Fjern ${b.varenavn} fra beregningen`}
+                                    onClick={() => fjernLegemiddel(b)}
+                                  >
+                                    <DeleteOutlineIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
                                 <IconButton
                                   size="small"
                                   aria-label={`Åpne detaljer for ${b.varenavn}`}
-                                  onClick={() => scrollTilKort(b.key)}
+                                  onClick={() => gaaTilKort(b.key)}
                                 >
                                   <ChevronRightIcon />
                                 </IconButton>
@@ -1267,14 +1557,28 @@ export default function LagerbeholdningPage() {
                   // styrke slås inn i den med høyest (10 mg inn i 20 mg), og forslaget
                   // vises på begge kortene med tydelig retning. Dosen angis da i
                   // målgruppas styrke.
-                  let forslag: { gjest: string; vert: string; tekst: string; knapp: string } | null = null;
-                  if (!b.merged && b.atc) {
+                  let forslag: { gjest: string; vert: string; tekst: string; knapp: string; usikker: boolean } | null = null;
+                  if (!b.merged) {
                     const denne = grupper.get(key);
                     const denneStyrke = denne ? gruppeStyrke(denne) : null;
                     for (const o of kandidater) {
-                      if (o.atc !== b.atc || o.merged) continue;
+                      if (o.merged) continue;
                       const annen = grupper.get(o.key);
                       const annenStyrke = annen ? gruppeStyrke(annen) : null;
+                      // Samme ATC, eller (reserve) bare ett av kortene mangler ATC fordi FEST ikke
+                      // kjenner preparatet: da kreves lik enhet og at navnet ligner virkestoffet.
+                      const sammeAtc = Boolean(b.atc) && o.atc === b.atc;
+                      const ukjent = b.atc && !o.atc ? o : !b.atc && o.atc ? b : null;
+                      const kjent = ukjent === o ? b : o;
+                      const navnetPasser =
+                        !sammeAtc &&
+                        ukjent != null &&
+                        Boolean(kjent.virkestoff) &&
+                        navnLignerVirkestoff(ukjent.varenavn, kjent.virkestoff ?? "") &&
+                        denneStyrke != null &&
+                        annenStyrke != null &&
+                        denneStyrke.enhet === annenStyrke.enhet;
+                      if (!sammeAtc && !navnetPasser) continue;
                       const denneErGjest =
                         denneStyrke && annenStyrke && denneStyrke.verdi !== annenStyrke.verdi
                           ? denneStyrke.verdi < annenStyrke.verdi
@@ -1290,7 +1594,7 @@ export default function LagerbeholdningPage() {
                       const faktor = gjestG && vertG ? styrkeFaktor(gjestG, vertG) : 1;
                       const omregning =
                         faktor !== 1 && gS && vS
-                          ? `1 stk à ${formatTall(gS.verdi)} ${gS.enhet} teller som ${formatTall(faktor)} stk à ${formatTall(vS.verdi)} ${vS.enhet}. Dosen angis i ${formatTall(vS.verdi)} ${vS.enhet}.`
+                          ? `1 stk à ${visStyrke(gS)} teller som ${formatTall(faktor)} stk à ${visStyrke(vS)}. Dosen angis i ${visStyrke(vS)}.`
                           : "Samme styrke og form, så forbruket ikke telles to ganger.";
                       forslag = {
                         gjest: gjestKey,
@@ -1298,7 +1602,8 @@ export default function LagerbeholdningPage() {
                         tekst: denneErGjest
                           ? `Slå inn i ${vertNavn}. ${omregning}`
                           : `${gjestNavn} kan slås inn her. ${omregning}`,
-                        knapp: denneErGjest ? "Slå inn i " + (vS ? `${formatTall(vS.verdi)} ${vS.enhet}` : "den andre") : "Slå inn her",
+                        knapp: denneErGjest ? "Slå inn i " + (vS ? `${visStyrke(vS)}` : "den andre") : "Slå inn her",
+                        usikker: !sammeAtc,
                       };
                       break;
                     }
@@ -1307,7 +1612,7 @@ export default function LagerbeholdningPage() {
                   const metaDeler = [
                     !b.merged && b.virkestoff ? b.virkestoff.charAt(0).toUpperCase() + b.virkestoff.slice(1) : null,
                     b.atc ? `ATC ${b.atc}` : null,
-                    !b.merged && /^(\d{5,7})$/.test(b.varenr) ? `Varenr ${b.varenr}` : null,
+                    !b.merged && erVarenr(b.varenr) ? `Varenr ${b.varenr}` : null,
                     `${b.antallUttak} uttak`,
                     `${formatTall(b.totaltHentet)}${b.enhet ? ` ${b.enhet}` : ""} hentet`,
                     b.sisteUttak ? `siste ${formatDato(b.sisteUttak)}` : null,
@@ -1362,22 +1667,61 @@ export default function LagerbeholdningPage() {
                             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, fontSize: 13 }}>
                               {metaDeler.join(" · ")}
                             </Typography>
+                            {!kortErApent(key) && (
+                              <Typography variant="body2" sx={{ mt: 0.5, fontSize: 13, fontWeight: 600 }}>
+                                {b.beholdning != null
+                                  ? `Beholdning ${formatTall(b.beholdning)}${b.enhet ? ` ${b.enhet}` : ""}${b.dekketTil ? ` · dekket til ${formatDato(b.dekketTil)}` : ""}`
+                                  : "Mangler dosering"}
+                                {forslag ? " · kan slås sammen" : ""}
+                              </Typography>
+                            )}
                           </Box>
                         </Box>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                          <StatusPill label={statusTekst(b, kind)} kind={kind} dark={dark} />
-                          <Tooltip title="Flere valg">
+                          <Tooltip title={kortErApent(key) ? "Lukk kortet" : "Åpne kortet"}>
                             <IconButton
-                              aria-label={`Flere valg for ${b.varenavn}`}
-                              onClick={(e) => setFlereMeny({ anchor: e.currentTarget, key })}
-                              sx={{ border: 1, borderColor: "divider", borderRadius: "6px" }}
+                              aria-label={kortErApent(key) ? `Lukk ${b.varenavn}` : `Åpne ${b.varenavn}`}
+                              aria-expanded={kortErApent(key)}
+                              onClick={() => setKortApen((prev) => ({ ...prev, [key]: !kortErApent(key) }))}
+                              sx={{ border: 1, borderColor: "divider", borderRadius: "6px", height: 36, width: 36 }}
                             >
-                              <MoreHorizIcon />
+                              <ExpandMoreIcon
+                                sx={{
+                                  transition: "transform 0.2s",
+                                  transform: kortErApent(key) ? "rotate(180deg)" : "none",
+                                }}
+                              />
+                            </IconButton>
+                          </Tooltip>
+                          <StatusPill label={statusTekst(b, kind)} kind={kind} dark={dark} />
+                          {kandidater.length > 0 && (
+                            <Tooltip title="Slå sammen med et annet legemiddel, f.eks. samme virkestoff i annen styrke eller fra annen produsent">
+                              <Button
+                                variant="outlined"
+                                size="small"
+                                startIcon={<CallMergeIcon />}
+                                aria-label={`Slå sammen ${b.varenavn} med et annet legemiddel`}
+                                onClick={(e) => setFlereMeny({ anchor: e.currentTarget, key })}
+                                sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px", height: 36 }}
+                              >
+                                Slå sammen
+                              </Button>
+                            </Tooltip>
+                          )}
+                          <Tooltip title="Fjern fra beregningen">
+                            <IconButton
+                              aria-label={`Fjern ${b.varenavn} fra beregningen`}
+                              onClick={() => fjernLegemiddel(b)}
+                              sx={{ border: 1, borderColor: "divider", borderRadius: "6px", height: 36, width: 36 }}
+                            >
+                              <DeleteOutlineIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
                         </Box>
                       </Box>
 
+                      <Collapse in={kortErApent(key)} timeout="auto">
+                      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
                       {kind === "gronn" && (
                         <Box
                           sx={{
@@ -1445,7 +1789,7 @@ export default function LagerbeholdningPage() {
                               size="small"
                               variant="outlined"
                               label={
-                                /^(\d{5,7})$/.test(m.varenr) ? `${m.varenavn} · ${m.varenr}` : m.varenavn
+                                erVarenr(m.varenr) ? `${m.varenavn} · ${m.varenr}` : m.varenavn
                               }
                               sx={{ maxWidth: "100%" }}
                             />
@@ -1491,7 +1835,9 @@ export default function LagerbeholdningPage() {
                         >
                           <CallMergeIcon sx={{ color: dark ? "#5FD3C6" : "#0B7F72" }} />
                           <Typography variant="body2" sx={{ flex: "1 1 260px" }}>
-                            <strong>Samme virkestoff.</strong> {forslag.tekst}
+                            <strong>{forslag.usikker ? "Ser ut til å være samme virkestoff." : "Samme virkestoff."}</strong>{" "}
+                            {forslag.tekst}
+                            {forslag.usikker ? " Navnet ligner virkestoffet, men preparatet finnes ikke i FEST. Kontroller før du slår sammen." : ""}
                           </Typography>
                           <Button
                             variant="contained"
@@ -1606,6 +1952,10 @@ export default function LagerbeholdningPage() {
                             setDoseByVare((prev) => ({ ...prev, [key]: e.target.value }))
                           }
                           size="small"
+                          error={doseUgyldig(doseByVare[key])}
+                          helperText={
+                            doseUgyldig(doseByVare[key]) ? "Skriv et tall, f.eks. 1, 0,5, 1/2 eller ½" : undefined
+                          }
                           inputProps={{ inputMode: "decimal" }}
                           InputProps={{
                             endAdornment: (
@@ -1932,6 +2282,8 @@ export default function LagerbeholdningPage() {
                       </TableContainer>
                     </Collapse>
                   </Box>
+                      </Box>
+                      </Collapse>
                     </Paper>
                   );
                 })}
@@ -1994,7 +2346,7 @@ export default function LagerbeholdningPage() {
                             <Checkbox edge="start" checked={valgt} tabIndex={-1} disableRipple sx={{ mr: 1 }} />
                             <ListItemText
                               primary={m.varenavn}
-                              secondary={/^(\d{5,7})$/.test(m.varenr) ? `Varenr ${m.varenr}` : undefined}
+                              secondary={erVarenr(m.varenr) ? `Varenr ${m.varenr}` : undefined}
                               primaryTypographyProps={{ fontWeight: 600 }}
                             />
                           </ListItemButton>
@@ -2050,7 +2402,7 @@ export default function LagerbeholdningPage() {
           ))}
         </Menu>
 
-        {/* «Flere valg» på kortene: manuell sammenslåing */}
+        {/* «Slå sammen» på kortene: manuell sammenslåing */}
         <Menu
           anchorEl={flereMeny?.anchor ?? null}
           open={Boolean(flereMeny)}
@@ -2088,7 +2440,7 @@ export default function LagerbeholdningPage() {
                       {o.varenavn}
                       {faktor !== 1 && fraStyrke && tilStyrke ? (
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                          {`Ulik styrke: 1 stk à ${formatTall(fraStyrke.verdi)} ${fraStyrke.enhet} teller som ${formatTall(faktor)} stk à ${formatTall(tilStyrke.verdi)} ${tilStyrke.enhet}`}
+                          {`Ulik styrke: 1 stk à ${visStyrke(fraStyrke)} teller som ${formatTall(faktor)} stk à ${visStyrke(tilStyrke)}`}
                         </Typography>
                       ) : null}
                     </Box>
@@ -2099,6 +2451,27 @@ export default function LagerbeholdningPage() {
             return items;
           })()}
         </Menu>
+
+        <Snackbar
+          open={Boolean(angre)}
+          autoHideDuration={8000}
+          onClose={(_e, reason) => {
+            if (reason !== "clickaway") setAngre(null);
+          }}
+          message={angre?.tekst}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                if (angre) endreUttak(angre.ids, false);
+                setAngre(null);
+              }}
+            >
+              Angre
+            </Button>
+          }
+        />
       </Container>
     </ThemeProvider>
   );

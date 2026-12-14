@@ -66,6 +66,29 @@ export interface DoseSpec {
   periodeDager: number;
 }
 
+const BROK_TEGN: Record<string, number> = { "½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3 };
+
+/**
+ * Tolker en dose skrevet for hånd: «1», «0,5», «1/2», «1 1/2», «½» eller «1½».
+ * Returnerer null når teksten ikke er et tall (da regnes det ikke ut noe).
+ */
+export const parseDose = (raw: string): number | null => {
+  const s = raw.trim().replace(/,/g, ".").replace(/\s+/g, " ");
+  if (!s) return null;
+  let m = s.match(/^(\d+(?:\.\d+)?)?\s*([½¼¾⅓⅔])$/);
+  if (m) return (m[1] ? Number(m[1]) : 0) + BROK_TEGN[m[2]];
+  m = s.match(/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/);
+  if (m) {
+    const nevner = Number(m[3]);
+    return nevner ? (m[1] ? Number(m[1]) : 0) + Number(m[2]) / nevner : null;
+  }
+  return /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : null;
+};
+
+/** Har brukeren skrevet noe i dosefeltet som ikke blir en dose over null? */
+export const doseUgyldig = (raw: string | undefined): boolean =>
+  Boolean(raw && raw.trim()) && (parseDose(raw ?? "") ?? 0) <= 0;
+
 const MS_PER_DAY = 86_400_000;
 
 const startOfDay = (d: Date): number =>
@@ -159,6 +182,40 @@ export const gruppeStyrke = (gruppe: UttakGruppe): { verdi: number; enhet: strin
       extractStyrke(gruppe.uttak.find((u) => u.varenavn)?.varenavn.toLowerCase() ?? ""),
   );
 
+const foldNavn = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/ø/g, "o")
+    .replace(/æ/g, "ae")
+    .replace(/å/g, "a")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+// Antall like tegn fra begynnelsen.
+const fellesStart = (a: string, b: string): number => {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  return n;
+};
+
+/**
+ * Ligner det første ordet i et preparatnavn («Estradiol Hexal …») på et virkestoff
+ * («Østradiol»)? Brukes som forsiktig reserve når FEST ikke kjenner preparatet og
+ * ATC dermed mangler. Generika oppkalles etter virkestoffet; merkenavn gir ingen treff.
+ */
+export const navnLignerVirkestoff = (varenavn: string, virkestoff: string): boolean => {
+  const ord = foldNavn(varenavn.trim().split(/\s+/)[0] ?? "");
+  const stoff = foldNavn(virkestoff.trim().split(/\s+/)[0] ?? "");
+  if (ord.length < 6 || stoff.length < 6) return false;
+  // Samme begynnelse («Cetirizin»/«Cetirizin»), eller bare første bokstav er ulik
+  // («Estradiol»/«Østradiol»). Felles endelse teller ikke: «Diazepam» og «Oksazepam»
+  // eller «Primcillin» og «Flukloksacillin» er ulike virkestoffer.
+  return (
+    fellesStart(ord, stoff) >= 6 ||
+    (Math.abs(ord.length - stoff.length) <= 2 && fellesStart(ord.slice(1), stoff.slice(1)) >= 6)
+  );
+};
+
 /**
  * Omregningsfaktor for å legge en gruppe inn i en annen: antall enheter av `fra`
  * uttrykt i enheter av `til` (10 mg-tabletter inn i 5 mg-gruppe → 2). 1 når
@@ -197,7 +254,7 @@ export const groupByVare = (
 ): Map<string, UttakGruppe> => {
   // Pass 1: kjør FEST-oppslag for alle, og lær hvilken FEST-gruppe en gitt
   // navnesignatur tilhører (fra varer som FAKTISK ble gjenkjent).
-  const matches = uttak.map((u) => (resolver ? resolver(u.varenavn) : null));
+  const matches = uttak.map((u) => (resolver ? resolver(u.varenavn, u.varenr) : null));
   const signaturTilGruppe = new Map<string, string>();
   uttak.forEach((u, i) => {
     const match = matches[i];

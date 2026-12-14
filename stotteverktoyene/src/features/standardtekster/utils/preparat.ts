@@ -101,7 +101,7 @@ const DOSAGE_FORM_TOKENS = new Set(
 // "10000 IE/8000 IE/600 IE". Kuttes kjeden, mister kombinasjonspreparater virkestoff.
 const STRENGTH_UNIT = [
   "mg alfa-TE", "mg I(?=\\/)", "mgI", "mg", "mikrogram", "mikrog", "mcg", "µg", "ug", "ng", "g",
-  "mmol", "ml", "MIE", "mill\\.? ?I?E", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
+  "mmol", "ml", "mikroliter", "MBq", "kBq", "GBq", "MIE", "mill\\.? ?I?E", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
   "%(?: ?(?:w\\/v|v\\/v|w\\/w))?",
 ].join("|");
 // Tusenskille ("12 500 IE") bare rett foran en enhet, så "4mg/100 100" ikke slås sammen.
@@ -130,8 +130,25 @@ const TRAILING_PACK = "(?:\\s+\\d+(?:[.,]\\d+)?(?:\\s*x\\s*\\d+(?:[.,]\\d+)?)*(?
 const FORM_WORDS = [
   "tab", "tablett", "tabl", "enterotab", "enterotablett", "depottab", "smeltetab", "smeltetablett",
   "kaps", "kapsel", "inj", "mikst", "inh", "aerosol", "pulv", "plaster", "spray", "oppl", "susp",
-  "granulat", "drasj", "supp", "mikrog", "mikrogram",
+  "granulat", "drasj", "supp", "mikrog", "mikrogram", "brusepulv", "emul",
+  // «kons» er konsentrat, men «u/kons» betyr uten konserveringsmiddel og skal bli stående.
+  "(?<!u\\/)kons",
 ].join("|");
+
+// Enheter som kan stå klistret til tallet i PIM-navn uten eget styrkefelt ("7,5mg", "75mcg").
+const GLUED_UNITS = "mg|g|µg|ug|mcg|mikrog|mikrogram|ng|mmol|ml|IE|iu|MBq|kBq|GBq|mikroliter";
+
+/**
+ * Samme skrivemåte på styrken uansett kilde: «7,5mg» blir «7,5 mg», «75 mikrog» og «75mikrog» blir «75 mcg»
+ * og «/24t» blir «/24 timer». FEST-navn har allerede denne skrivemåten og berøres ikke.
+ */
+function normalizeStrengthText(value: string): string {
+  return value
+    .replace(new RegExp(`(\\d)(?=(?:${GLUED_UNITS})(?![\\p{L}\\p{N}]))`, "giu"), "$1 ")
+    .replace(/(?<![\p{L}\p{N}])mikrog(?:ram)?(?![\p{L}\p{N}])/giu, "mcg")
+    .replace(/\/(\d+)\s*t(?![\p{L}\p{N}])/giu, "/$1 timer")
+    .replace(/\/t(?![\p{L}\p{N}])/giu, "/time");
+}
 
 function findStrength(nfs: string): string {
   // Prosent på slutten av feltet går foran, f.eks. "Humalog Mix25 100 E/ml inj, susp 25 %/75 %".
@@ -263,6 +280,10 @@ export function formatPreparatRowText(
   return out;
 }
 
+// Allergivaksiner i smelte-/sublingvaltablett. Styrken (SQ-T, SQ-HDM, SQ-Bet) sier brukeren
+// lite og gjør teksten tung å lese, så preparatet står bare med merkenavnet i standardteksten.
+const KUN_MERKENAVN = ["Grazax", "Itulazax", "Acarizax"];
+
 export function formatPreparatForTemplate(
   med: {
     varenavn: string | null;
@@ -273,6 +294,12 @@ export function formatPreparatForTemplate(
   // Produsenten tas med slik den står i preparatnavnet; FEST sitt juridiske navn brukes ikke.
   opts: { includeManufacturer?: boolean } = {},
 ): string {
+  const merkenavn = KUN_MERKENAVN.find((navn) =>
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.navnFormStyrke ?? med.navnForStyrke ?? med.varenavn ?? "").trim()) ||
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.varenavn ?? "").trim()),
+  );
+  if (merkenavn) return merkenavn;
+
   const normalizeStrengthComparable = (value: string) =>
     value
       .toLowerCase()
@@ -295,6 +322,7 @@ export function formatPreparatForTemplate(
     .replace(/%(?=\p{L})/gu, "% ")
     .replace(/\s+/g, " ")
     .trim();
+  const strengthText = normalizeStrengthText(strength);
 
   // Only treat comma as a field separator when it is followed by whitespace (", ").
   // This avoids cutting decimal commas like "0,1mg/ml" or "2,5".
@@ -330,7 +358,16 @@ export function formatPreparatForTemplate(
   // Handles "... 24 24 stk." (Norwegian pack-size format) and plain trailing numbers like "... 120".
   // Keep strengths intact (we already extracted `strength` separately).
   rawName = rawName
+    .replace(/[,;:]+\s*$/g, " ") // rest etter kuttet form: "øre/øyedr,". «+» beholdes ("f50+", "50+").
     .replace(/\s+\d+\s*x\s*\d+\s*(?:doser?|stk\.?)\s*$/gi, " ") // "3x56 doser", "3 x 56 stk."
+    .replace(
+      // Pakning midt i navnet: "3x16", "60x0,25". Mål ("10x20 cm") og produkter med mål i
+      // mm/cm (kanyler, kompresser) røres ikke.
+      /\d\s*(?:cm|mm)\b/i.test(rawName)
+        ? /(?!)/
+        : /(?<=\s)\d+x\d+(?:[.,]\d+)?(?=\s|$)(?!\s*(?:cm|mm|m|g|ml|l)(?![\p{L}\p{N}]))/giu,
+      " ",
+    )
     .replace(/\s+\d+\s*(?:doser?|stk\.?)\s*$/gi, " ")            // "120 doser", "60 stk"
     .replace(/(?:\s+\d+)+\s*stk\.?\s*$/gi, " ")  // "24 24 stk." / "24stk"
     .replace(/(?:\s+\d+){2,}\s*$/g, " ")           // "24 24" (two+ consecutive pack-count numbers)
@@ -343,18 +380,23 @@ export function formatPreparatForTemplate(
   const name = withoutPlaceholder ? stripDosageFormFromName(withoutPlaceholder) : "";
 
   if (name && strength) {
-    const esc = strength.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const esc = strengthText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Står styrkens tall også sist i navnet ("Metoprolol 50" + "50 mg"), tas det ut av navnet.
+    const firstNumber = strength.match(/^\d+(?:[.,]\d+)?/)?.[0];
+    const baseName = firstNumber
+      ? name.replace(new RegExp(`\\s+${firstNumber.replace(/[.,]/g, "[.,]")}$`), "") || name
+      : name;
     const hasEquivalentStrengthInName =
-      normalizeStrengthComparable(name).endsWith(normalizeStrengthComparable(strength));
+      normalizeStrengthComparable(baseName).endsWith(normalizeStrengthComparable(strength));
 
     let result = (hasEquivalentStrengthInName
-      ? `${name.replace(/\s+\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)+\s*$/i, "").trim()} ${strength}`
-      : `${name} ${strength}`)
+      ? `${baseName.replace(/\s+\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)+\s*$/i, "").trim()} ${strengthText}`
+      : `${baseName} ${strengthText}`)
       .replace(/\s+/g, " ")
       .trim();
 
     // Deduplicate identical strengths if they still end up adjacent (e.g. "0,75 % 0,75 %")
-    result = result.replace(new RegExp(`${esc}\\s+${esc}`, "i"), strength);
+    result = result.replace(new RegExp(`${esc}\\s+${esc}`, "i"), strengthText);
 
     // Fix a common artifact where "0,1mg/ml" becomes "0 0,1mg/ml"
     result = result.replace(/\b0\s+0([.,]\d)/g, "0$1").replace(/\b0\s+0,/g, "0,");

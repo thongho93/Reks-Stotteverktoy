@@ -3,35 +3,64 @@ import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
+  Chip,
   InputAdornment,
+  MenuItem,
   Paper,
   Stack,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../hooks/useFeedbackUser";
 import FeedbackCard from "../components/FeedbackCard";
 import FeedbackThemeProvider from "../components/FeedbackThemeProvider";
 import NewFeedbackForm from "../components/NewFeedbackForm";
 import { FEEDBACK_ACCENT, useReadableColor } from "../components/feedbackUtils";
 import { hasNewForAuthor, useFeedbackUpdates } from "../hooks/useFeedbackUpdates";
 import { feedbackApi } from "../services/feedbackApi";
-import { FEEDBACK_STATUSES, FEEDBACK_STATUS_COLOR, feedbackPageLabel, type Feedback } from "../types";
+import {
+  FEEDBACK_PAGES,
+  FEEDBACK_STATUSES,
+  FEEDBACK_STATUS_COLOR,
+  FEEDBACK_STATUS_HELP,
+  feedbackPageLabel,
+  isOpenStatus,
+  voteCount,
+  type Feedback,
+  type FeedbackStatus,
+} from "../types";
 import { pageFrameSx } from "../../../app/pageLayout";
 
 type Scope = "alle" | "mine";
+type StatusFilter = "aapne" | "alle" | FeedbackStatus;
+type SortMode = "standard" | "nyeste" | "aktivitet" | "stemmer";
 
-const STATUS_HELP: Record<(typeof FEEDBACK_STATUSES)[number]["value"], string> = {
-  ikke_behandlet: "Mottatt, men ikke sett på ennå.",
-  under_behandling: "Eier jobber med saken og kan stille spørsmål i samtalen.",
-  ferdig_behandlet: "Løst, eller besluttet at det ikke gjøres. Begrunnelsen står i samtalen.",
-};
+const SORT_OPTIONS: { value: SortMode; label: string }[] = [
+  { value: "standard", label: "Status, nyeste først" },
+  { value: "nyeste", label: "Nyeste først" },
+  { value: "aktivitet", label: "Sist aktivitet" },
+  { value: "stemmer", label: "Flest som har samme sak" },
+];
+
+function sortItems(list: Feedback[], mode: SortMode): Feedback[] {
+  if (mode === "nyeste") return [...list].sort((a, b) => b.createdAtMs - a.createdAtMs);
+  if (mode === "aktivitet") {
+    const last = (f: Feedback) => Math.max(f.updatedAtMs, f.lastCommentAtMs);
+    return [...list].sort((a, b) => last(b) - last(a));
+  }
+  if (mode === "stemmer") {
+    return [...list].sort((a, b) => voteCount(b) - voteCount(a) || b.createdAtMs - a.createdAtMs);
+  }
+  // «standard» er rekkefølgen fra feedbackApi: ikke behandlet øverst, ferdig nederst.
+  return list;
+}
 
 const STOP_WORDS = new Set(["det", "som", "til", "med", "for", "har", "ikke", "eller", "kan", "fra", "når", "hva", "være"]);
 
@@ -78,7 +107,7 @@ function findSimilar(items: Feedback[], draft: string): Feedback[] {
  * behandling – svar, status og sletting – ligger på /rekspert/feedbacks.
  */
 export default function InnspillPage() {
-  const { user, firstName } = useAuthUser();
+  const { user, firstName } = useFeedbackUser();
   const readable = useReadableColor();
 
   const [items, setItems] = React.useState<Feedback[]>([]);
@@ -86,6 +115,9 @@ export default function InnspillPage() {
   const [listError, setListError] = React.useState<string | null>(null);
   const [scope, setScope] = React.useState<Scope>("alle");
   const [search, setSearch] = React.useState("");
+  // Standard viser bare åpne saker, så lista ikke fylles av ferdige.
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("aapne");
+  const [sortMode, setSortMode] = React.useState<SortMode>("standard");
   const [draft, setDraft] = React.useState("");
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
   const [flashId, setFlashId] = React.useState<string | null>(null);
@@ -134,6 +166,10 @@ export default function InnspillPage() {
   );
 
   const jumpTo = React.useCallback((id: string) => {
+    // Saken kan være skjult av filtrene, så de nullstilles først.
+    setScope("alle");
+    setStatusFilter("alle");
+    setSearch("");
     setExpandedId(id);
     // Liten pause, slik at kortet er åpnet og tegnet før vi scroller.
     window.setTimeout(() => {
@@ -146,6 +182,11 @@ export default function InnspillPage() {
   // Kom du hit fra varselet (?innspill=<id>), åpnes og vises det aktuelle innspillet.
   const [searchParams, setSearchParams] = useSearchParams();
   const focusId = searchParams.get("innspill");
+  // Fanen på siden du kom fra sender med ruten (?side=/omeq), så skjemaet er forhåndsvalgt.
+  const [defaultPagePath] = React.useState<string | undefined>(() => {
+    const side = searchParams.get("side");
+    return FEEDBACK_PAGES.some((p) => p.value === side) ? (side ?? undefined) : undefined;
+  });
   React.useEffect(() => {
     if (!focusId || isLoading || !items.some((item) => item.id === focusId)) return;
     setScope("alle");
@@ -159,7 +200,9 @@ export default function InnspillPage() {
     [items, user?.uid]
   );
 
-  const filtered = React.useMemo(() => {
+  // Utvalget før statusfilteret. Tellerne på statusknappene regnes fra dette, så de stemmer
+  // med «Mine» og søket.
+  const base = React.useMemo(() => {
     const needle = search.trim().toLocaleLowerCase("nb-NO");
     return items.filter((item) => {
       if (scope === "mine" && item.createdByUid !== user?.uid) return false;
@@ -169,6 +212,37 @@ export default function InnspillPage() {
       return haystack.includes(needle);
     });
   }, [items, scope, search, user?.uid]);
+
+  const counts = React.useMemo(
+    () => ({
+      alle: base.length,
+      aapne: base.filter((i) => isOpenStatus(i.status)).length,
+      ikke_behandlet: base.filter((i) => i.status === "ikke_behandlet").length,
+      under_behandling: base.filter((i) => i.status === "under_behandling").length,
+      planlagt: base.filter((i) => i.status === "planlagt").length,
+      ferdig_behandlet: base.filter((i) => i.status === "ferdig_behandlet").length,
+      avvist: base.filter((i) => i.status === "avvist").length,
+    }),
+    [base]
+  );
+
+  const filtered = React.useMemo(() => {
+    const byStatus = base.filter((item) =>
+      statusFilter === "alle" ? true : statusFilter === "aapne" ? isOpenStatus(item.status) : item.status === statusFilter
+    );
+    return sortItems(byStatus, sortMode);
+  }, [base, sortMode, statusFilter]);
+
+  const statusFilters: { value: StatusFilter; label: string; help: string; color?: string }[] = [
+    { value: "aapne", label: "Åpne", help: "Saker som ikke er avgjort: ikke behandlet, under behandling og planlagt." },
+    ...FEEDBACK_STATUSES.map((s) => ({
+      value: s.value as StatusFilter,
+      label: s.label,
+      help: FEEDBACK_STATUS_HELP[s.value],
+      color: FEEDBACK_STATUS_COLOR[s.value],
+    })),
+    { value: "alle", label: "Alle", help: "Alle innspill, også løste og avviste." },
+  ];
 
   const similar = React.useMemo(() => findSimilar(items, draft), [draft, items]);
 
@@ -202,7 +276,13 @@ export default function InnspillPage() {
             >
               {/* Liste */}
               <Box component="main" sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                <NewFeedbackForm author={author} onDraftChange={setDraft} similar={similar} onOpenSimilar={jumpTo} />
+                <NewFeedbackForm
+                  author={author}
+                  onDraftChange={setDraft}
+                  similar={similar}
+                  onOpenSimilar={jumpTo}
+                  defaultPagePath={defaultPagePath}
+                />
 
                 <Box
                   sx={{
@@ -242,6 +322,62 @@ export default function InnspillPage() {
                   />
                 </Box>
 
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1.5,
+                  }}
+                >
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="group" aria-label="Filtrer på status">
+                    {statusFilters.map((f) => {
+                      const selected = statusFilter === f.value;
+                      return (
+                        <Tooltip key={f.value} title={f.help} placement="top" describeChild>
+                          <Chip
+                            clickable
+                            aria-pressed={selected}
+                            onClick={() => setStatusFilter(f.value)}
+                            variant="outlined"
+                            icon={
+                              f.color ? (
+                                <Box
+                                  component="span"
+                                  sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: f.color, ml: "10px !important" }}
+                                />
+                              ) : undefined
+                            }
+                            label={`${f.label} ${counts[f.value]}`}
+                            sx={{
+                              fontWeight: 600,
+                              borderColor: selected ? FEEDBACK_ACCENT : "divider",
+                              bgcolor: selected ? alpha(FEEDBACK_ACCENT, 0.16) : "transparent",
+                              color: selected ? readable(FEEDBACK_ACCENT) : "text.secondary",
+                            }}
+                          />
+                        </Tooltip>
+                      );
+                    })}
+                  </Stack>
+
+                  <TextField
+                    select
+                    size="small"
+                    label="Sorter"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as SortMode)}
+                    sx={{ minWidth: 190 }}
+                  >
+                    {SORT_OPTIONS.map((o) => (
+                      <MenuItem key={o.value} value={o.value}>
+                        {o.label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Box>
+
                 {listError && <Alert severity="error">{listError}</Alert>}
 
                 {!listError && !isLoading && filtered.length === 0 && (
@@ -249,9 +385,11 @@ export default function InnspillPage() {
                     <Typography color="text.secondary">
                       {search.trim()
                         ? "Ingen innspill passer søket."
-                        : scope === "mine"
-                          ? "Du har ikke sendt inn noe ennå. Første innspill dukker opp her."
-                          : "Ingen innspill er meldt inn ennå."}
+                        : statusFilter !== "alle" && counts.alle > 0
+                          ? "Ingen innspill med denne statusen. Velg «Alle» for å se alt."
+                          : scope === "mine"
+                            ? "Du har ikke sendt inn noe ennå. Første innspill dukker opp her."
+                            : "Ingen innspill er meldt inn ennå."}
                     </Typography>
                   </Paper>
                 )}
@@ -371,7 +509,7 @@ export default function InnspillPage() {
                             {status.label}
                           </Typography>
                           <Typography variant="body2" color="text.secondary">
-                            {STATUS_HELP[status.value]}
+                            {FEEDBACK_STATUS_HELP[status.value]}
                           </Typography>
                         </Box>
                       </Stack>

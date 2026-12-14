@@ -26,8 +26,9 @@ export default function HvaErNyttPage() {
             <Box
               component="section"
               key={release.id}
+              id={release.id}
               aria-label={formatReleaseDate(release.date)}
-              sx={{ display: "flex", gap: { xs: 1.5, sm: 3.5 }, flexDirection: { xs: "column", sm: "row" } }}
+              sx={{ display: "flex", gap: { xs: 1.5, sm: 3.5 }, flexDirection: { xs: "column", sm: "row" }, scrollMarginTop: 16 }}
             >
               <Box sx={{ flexShrink: 0, width: { sm: 130 }, pt: 0.25 }}>
                 <Typography sx={{ fontSize: 14, fontWeight: 600 }}>{formatReleaseDate(release.date)}</Typography>

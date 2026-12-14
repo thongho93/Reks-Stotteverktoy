@@ -2,7 +2,6 @@ import { Box, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 
 import {
-  FEEDBACK_STATUSES,
   FEEDBACK_STATUS_COLOR,
   type Feedback,
   type FeedbackComment,
@@ -10,7 +9,19 @@ import {
 } from "../types";
 import { FEEDBACK_ACCENT, formatDate, useReadableColor } from "./feedbackUtils";
 
-/** Tre steg: sendt, under behandling, ferdig – med dato for når hvert steg ble nådd. */
+/** Hvilket av de tre stegene en status hører til: sendt (0), behandles/planlagt (1), avgjort (2). */
+const STEP_OF: Record<FeedbackStatus, 0 | 1 | 2> = {
+  ikke_behandlet: 0,
+  under_behandling: 1,
+  planlagt: 1,
+  ferdig_behandlet: 2,
+  avvist: 2,
+};
+
+/** Statusene som regnes som å ha nådd steg 1 og 2, brukt til å finne datoen steget ble nådd. */
+const STATUSES_AT_STEP: FeedbackStatus[][] = [[], ["under_behandling", "planlagt"], ["ferdig_behandlet", "avvist"]];
+
+/** Tre steg: sendt, behandles (eller planlagt), avgjort (løst eller avvist), med dato for hvert. */
 export default function FeedbackProgress({
   item,
   comments,
@@ -19,12 +30,25 @@ export default function FeedbackProgress({
   comments: FeedbackComment[];
 }) {
   const readable = useReadableColor();
-  const currentIndex = FEEDBACK_STATUSES.findIndex((s) => s.value === item.status);
+  const currentIndex = STEP_OF[item.status];
 
-  const reachedAt = (status: FeedbackStatus, index: number): number | null => {
-    const events = comments.filter((c) => c.kind === "status" && c.status === status);
+  const labels = [
+    "Sendt inn",
+    item.status === "planlagt" ? "Planlagt" : "Behandles",
+    item.status === "avvist" ? "Avvist" : "Løst",
+  ];
+  const colors = [
+    FEEDBACK_ACCENT,
+    FEEDBACK_STATUS_COLOR[item.status === "planlagt" ? "planlagt" : "under_behandling"],
+    FEEDBACK_STATUS_COLOR[item.status === "avvist" ? "avvist" : "ferdig_behandlet"],
+  ];
+
+  const reachedAt = (index: number): number | null => {
+    const events = comments.filter(
+      (c) => c.kind === "status" && c.status !== null && STATUSES_AT_STEP[index].includes(c.status)
+    );
     if (events.length > 0) return events[events.length - 1].createdAtMs;
-    // Uten hendelse (eldre innspill): dagens status får siste oppdatering som dato.
+    // Uten hendelse (eldre innspill): dagens steg får siste oppdatering som dato.
     return index === currentIndex && index > 0 ? item.updatedAtMs : null;
   };
 
@@ -45,14 +69,13 @@ export default function FeedbackProgress({
         bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
       }}
     >
-      {FEEDBACK_STATUSES.map((step, index) => {
+      {labels.map((label, index) => {
         const reached = index <= currentIndex;
-        const color = index === 0 ? FEEDBACK_ACCENT : FEEDBACK_STATUS_COLOR[step.value];
-        const at = index === 0 ? item.createdAtMs : reachedAt(step.value, index);
-        const label = index === 0 ? "Sendt inn" : index === 1 ? "Behandles" : "Ferdig";
+        const color = colors[index];
+        const at = index === 0 ? item.createdAtMs : reachedAt(index);
 
         return (
-          <Box component="li" key={step.value} sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+          <Box component="li" key={index} sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
             <Box
               sx={{
                 height: 6,

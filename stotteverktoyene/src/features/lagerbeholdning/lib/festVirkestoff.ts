@@ -23,7 +23,47 @@ export interface VirkestoffMatch {
   groupKey: string;
 }
 
-export type VirkestoffResolver = (varenavn: string) => VirkestoffMatch | null;
+/** Slår opp virkestoff fra navn (FEST), og fra varenr når det er oppgitt (indeksen). */
+export type VirkestoffResolver = (varenavn: string, varenr?: string | null) => VirkestoffMatch | null;
+
+// Ferdig koblet varenr → virkestoff/ATC/form+styrke, bygd av scripts/buildVirkestoffIndex.ts
+// (public/data/virkestoffIndex.json). ~350 kB i stedet for hele FEST (~2,5 MB).
+type IndeksFil = {
+  v: number;
+  atc: string[];
+  virkestoff: string[];
+  form: string[];
+  rows: Record<string, [number, number, number]>;
+};
+
+export type VarenrOppslag = (varenr: string) => VirkestoffMatch | null;
+
+export const byggVarenrOppslag = (data: IndeksFil): VarenrOppslag => {
+  const cache = new Map<string, VirkestoffMatch>();
+  return (varenr) => {
+    const nokkel = varenr.trim();
+    const cached = cache.get(nokkel);
+    if (cached) return cached;
+    const rad = data.rows[nokkel];
+    if (!rad) return null;
+    const treff: VirkestoffMatch = {
+      atc: data.atc[rad[0]],
+      virkestoff: data.virkestoff[rad[1]],
+      formStyrke: data.form[rad[2]],
+      groupKey: `${data.atc[rad[0]]}|${data.form[rad[2]]}`,
+    };
+    cache.set(nokkel, treff);
+    return treff;
+  };
+};
+
+export const lastVarenrOppslag = async (): Promise<VarenrOppslag> => {
+  const svar = await fetch("/data/virkestoffIndex.json", { headers: { Accept: "application/json" } });
+  if (!svar.ok) throw new Error(`Klarte ikke å hente virkestoffindeksen (${svar.status}).`);
+  const data = (await svar.json()) as IndeksFil;
+  if (!data || typeof data !== "object" || !data.rows) throw new Error("Ugyldig virkestoffindeks.");
+  return byggVarenrOppslag(data);
+};
 
 // Henter konsentrasjon i mg/ml fra et preparatnavn. Støtter både "10 mg/ml" og
 // "250 mg/5 ml" (→ 50 mg/ml). Returnerer null når mønsteret ikke finnes.

@@ -78,6 +78,39 @@ function pickWeightedPath(rand: () => number) {
 
 const MOCK_USERS = DEV_MOCK_USERS.filter((u) => u.role !== "Eier" && u.approved);
 
+export type MockTextUsage = { copies: number; opens: number };
+
+/**
+ * Oppdiktet bruk per standardtekst over en periode, i samme form som fetchUsageByText
+ * returnerer fra usage_daily/{dato}/standardtekster. Populariteten følger tekst-id-en, så
+ * tallene er stabile mellom henting og perioder. Hver femte tekst er helt ubrukt, og én
+ * id finnes bare i loggen, slik at «Slettet standardtekst» også vises.
+ */
+export function buildMockTextUsage(textIds: string[], dateKeys: string[]): Map<string, MockTextUsage> {
+  const totals = new Map<string, MockTextUsage>();
+  const ids = [...textIds, "mock-slettet-tekst"];
+
+  for (const id of ids) {
+    const h = hashString(id);
+    if (id !== "mock-slettet-tekst" && h % 5 === 0) continue;
+    const popularity = 1 + (h % 12);
+    // Noen tekster åpnes ofte uten å bli kopiert, så kopigrad-sorteringen har noe å finne.
+    const copyShare = h % 3 === 0 ? 0.15 : 0.7;
+
+    let copies = 0;
+    let opens = 0;
+    for (const dateKey of dateKeys) {
+      const rand = mulberry32(hashString(`${dateKey}:${id}`));
+      const dayOpens = Math.floor(rand() * popularity * 1.5);
+      opens += dayOpens;
+      copies += Math.floor(dayOpens * copyShare * (0.5 + rand()));
+    }
+    if (copies || opens) totals.set(id, { copies, opens });
+  }
+
+  return totals;
+}
+
 export function buildMockUsageDay(dateKey: string): MockUsageDoc[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   const weekday = new Date(y, (m ?? 1) - 1, d ?? 1).getDay();

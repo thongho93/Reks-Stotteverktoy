@@ -1,5 +1,7 @@
 import {
   addDoc,
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -11,11 +13,14 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 
-import { db, storage } from "../../../firebase/firebase";
+import { auth, db, storage } from "../../../firebase/firebase";
+import { DEV_ADMIN } from "../../../app/auth/useAuthUser";
+import { devMockFeedback } from "./devMockFeedback";
 import { compressImage, FEEDBACK_MAX_IMAGES } from "../utils/image";
 import type {
   Feedback,
@@ -26,7 +31,13 @@ import type {
 } from "../types";
 import { FEEDBACK_CATEGORIES, FEEDBACK_STATUSES } from "../types";
 
+/** Firestore tillater maks 500 skrivinger i én batch. Litt margin for innspillet selv. */
+const BATCH_LIMIT = 450;
+
 export const FEEDBACKS_COLLECTION = "feedbacks";
+
+// Kun dev: fake admin uten Firebase-bruker bruker et minnelager i stedet for Firestore.
+const isDevMock = () => DEV_ADMIN && !auth.currentUser;
 
 /** Firestore-grensen ligger langt høyere, men lange innspill blir uleselige i lista. */
 export const FEEDBACK_MAX_LENGTH = 2000;
@@ -86,6 +97,10 @@ function mapFeedback(id: string, data: Record<string, unknown>): Feedback {
     editedAtMs: toMillis(data.editedAt) || null,
     lastCommentAtMs: toMillis(data.lastCommentAt),
     lastCommentByUid: String(data.lastCommentByUid ?? ""),
+    voterUids: Array.isArray(data.voterUids)
+      ? data.voterUids.filter((uid): uid is string => typeof uid === "string")
+      : [],
+    releaseId: typeof data.releaseId === "string" ? data.releaseId : "",
   };
 }
 
@@ -109,7 +124,9 @@ type SeenDoc = "feedbackSeen" | "feedbackOwnerSeen";
 const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
   ikke_behandlet: "Ikke behandlet",
   under_behandling: "Under behandling",
-  ferdig_behandlet: "Ferdig",
+  planlagt: "Planlagt",
+  ferdig_behandlet: "Løst",
+  avvist: "Avvist",
 };
 
 /**
@@ -119,7 +136,9 @@ const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
 const STATUS_RANK: Record<FeedbackStatus, number> = {
   ikke_behandlet: 0,
   under_behandling: 1,
-  ferdig_behandlet: 2,
+  planlagt: 2,
+  ferdig_behandlet: 3,
+  avvist: 4,
 };
 
 export function sortFeedbacks(items: Feedback[]): Feedback[] {
@@ -128,8 +147,34 @@ export function sortFeedbacks(items: Feedback[]): Feedback[] {
   );
 }
 
+type Actor = { uid: string; name: string };
+
+/** Statushendelse i samtalen. Teksten er en reserve; visningen bruker statusfeltet. */
+function statusEvent(status: FeedbackStatus, owner: Actor) {
+  return {
+    message: `Satte status til ${FEEDBACK_STATUS_LABELS[status]}`,
+    createdByUid: owner.uid,
+    createdByName: owner.name,
+    isOwner: true,
+    kind: "status" as const,
+    status,
+    createdAt: serverTimestamp(),
+  };
+}
+
+function ownerMessage(text: string, owner: Actor) {
+  return {
+    message: text.trim().slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
+    createdByUid: owner.uid,
+    createdByName: owner.name,
+    isOwner: true,
+    createdAt: serverTimestamp(),
+  };
+}
+
 export const feedbackApi = {
   async submit(input: NewFeedbackInput, author: Author): Promise<void> {
+    if (isDevMock()) return devMockFeedback.submit(input, author);
     // Bildene lastes opp først (komprimert), og lenkene lagres sammen med innspillet.
     // Feiler lagringen av innspillet, ryddes de opplastede bildene bort igjen.
     const attachments: FeedbackAttachment[] = [];
@@ -170,6 +215,7 @@ export const feedbackApi = {
     onData: (items: Feedback[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeAll((items) => onData(sortFeedbacks(items)));
     return onSnapshot(
       query(collection(db, FEEDBACKS_COLLECTION), orderBy("createdAt", "desc")),
       (snap) =>
@@ -186,6 +232,7 @@ export const feedbackApi = {
     onData: (items: Feedback[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeMine(uid, onData);
     return onSnapshot(
       query(collection(db, FEEDBACKS_COLLECTION), where("createdByUid", "==", uid)),
       (snap) =>
@@ -204,6 +251,7 @@ export const feedbackApi = {
     onError: (error: unknown) => void,
     docId: SeenDoc = "feedbackSeen"
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeSeenAt(onData, docId);
     return onSnapshot(
       doc(db, "users", uid, "preferences", docId),
       (snap) => onData(toMillis(snap.data()?.seenAt)),
@@ -212,6 +260,7 @@ export const feedbackApi = {
   },
 
   async markSeen(uid: string, docId: SeenDoc = "feedbackSeen"): Promise<void> {
+    if (isDevMock()) return devMockFeedback.markSeen(docId);
     await setDoc(
       doc(db, "users", uid, "preferences", docId),
       { seenAt: serverTimestamp() },
@@ -228,16 +277,13 @@ export const feedbackApi = {
     status: FeedbackStatus,
     owner: { uid: string; name: string }
   ): Promise<void> {
-    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
-    await addDoc(collection(db, FEEDBACKS_COLLECTION, id, "comments"), {
-      message: `Satte status til ${FEEDBACK_STATUS_LABELS[status]}`,
-      createdByUid: owner.uid,
-      createdByName: owner.name,
-      isOwner: true,
-      kind: "status",
-      status,
-      createdAt: serverTimestamp(),
-    });
+    if (isDevMock()) return devMockFeedback.changeStatus(id, status, owner);
+    // Status og hendelse skrives i én batch: enten får saken både ny status og en hendelse i
+    // samtalen, eller ingen av delene.
+    const batch = writeBatch(db);
+    batch.update(doc(db, FEEDBACKS_COLLECTION, id), { status, updatedAt: serverTimestamp() });
+    batch.set(doc(collection(db, FEEDBACKS_COLLECTION, id, "comments")), statusEvent(status, owner));
+    await batch.commit();
   },
 
   /** Eier svarer, og setter eventuelt ny status i samme handling. */
@@ -247,11 +293,44 @@ export const feedbackApi = {
     status: FeedbackStatus | null,
     owner: { uid: string; name: string }
   ): Promise<void> {
-    if (text.trim()) await feedbackApi.addComment(id, text, owner, true);
-    if (status) await feedbackApi.changeStatus(id, status, owner);
+    if (isDevMock()) {
+      if (text.trim()) await devMockFeedback.addComment(id, text.slice(0, FEEDBACK_COMMENT_MAX_LENGTH), owner, true);
+      if (status) await devMockFeedback.changeStatus(id, status, owner);
+      return;
+    }
+    // Svar og statusendring i én batch. Før ble de skrevet hver for seg, så en feil midtveis
+    // kunne gi et svar uten statusendring, og et nytt forsøk la inn svaret to ganger.
+    if (!text.trim() && !status) return;
+    const batch = writeBatch(db);
+    const comments = collection(db, FEEDBACKS_COLLECTION, id, "comments");
+    if (text.trim()) batch.set(doc(comments), ownerMessage(text, owner));
+    if (status) batch.set(doc(comments), statusEvent(status, owner));
+    batch.update(doc(db, FEEDBACKS_COLLECTION, id), {
+      ...(status ? { status } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  },
+
+  /**
+   * «Gjelder meg også»: legger til eller fjerner brukerens uid på innspillet. Berører ikke
+   * updatedAt, så avsender og eier ikke varsles om stemmer.
+   */
+  async toggleVote(id: string, uid: string, vote: boolean): Promise<void> {
+    if (isDevMock()) return devMockFeedback.toggleVote(id, uid, vote);
+    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
+      voterUids: vote ? arrayUnion(uid) : arrayRemove(uid),
+    });
+  },
+
+  /** Eier knytter saken til endringen i «Hva er nytt» som løste den. Tom streng fjerner koblingen. */
+  async setRelease(id: string, releaseId: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.setRelease(id, releaseId);
+    await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), { releaseId, updatedAt: serverTimestamp() });
   },
 
   async setOwnerReply(id: string, ownerReply: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.setOwnerReply(id, ownerReply.slice(0, FEEDBACK_REPLY_MAX_LENGTH));
     await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
       ownerReply: ownerReply.slice(0, FEEDBACK_REPLY_MAX_LENGTH),
       updatedAt: serverTimestamp(),
@@ -260,6 +339,7 @@ export const feedbackApi = {
 
   /** Avsenderen retter teksten i sitt eget innspill. */
   async updateMessage(id: string, message: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.updateMessage(id, message.slice(0, FEEDBACK_MAX_LENGTH));
     await updateDoc(doc(db, FEEDBACKS_COLLECTION, id), {
       message: message.trim().slice(0, FEEDBACK_MAX_LENGTH),
       editedAt: serverTimestamp(),
@@ -272,6 +352,7 @@ export const feedbackApi = {
     onData: (items: FeedbackComment[]) => void,
     onError: (error: unknown) => void
   ): () => void {
+    if (isDevMock()) return devMockFeedback.subscribeComments(feedbackId, onData);
     return onSnapshot(
       query(
         collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments"),
@@ -294,7 +375,19 @@ export const feedbackApi = {
     asOwner: boolean,
     event?: { status: FeedbackStatus }
   ): Promise<void> {
-    await addDoc(collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments"), {
+    if (isDevMock()) {
+      return devMockFeedback.addComment(
+        feedbackId,
+        message.slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
+        author,
+        asOwner,
+        event
+      );
+    }
+    // Kommentaren og varselfeltet på innspillet skrives i én batch, så en kommentar aldri blir
+    // liggende uten at eier eller avsender får beskjed.
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db, FEEDBACKS_COLLECTION, feedbackId, "comments")), {
       message: message.trim().slice(0, FEEDBACK_COMMENT_MAX_LENGTH),
       createdByUid: author.uid,
       createdByName: author.name,
@@ -302,26 +395,37 @@ export const feedbackApi = {
       ...(event ? { kind: "status", status: event.status } : {}),
       createdAt: serverTimestamp(),
     });
-    if (asOwner) {
-      await updateDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId), { updatedAt: serverTimestamp() });
-    } else {
-      // Gir eier (og avsenderen) varsel om at noen har kommentert.
-      await updateDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId), {
-        lastCommentAt: serverTimestamp(),
-        lastCommentByUid: author.uid,
-      });
-    }
+    batch.update(
+      doc(db, FEEDBACKS_COLLECTION, feedbackId),
+      asOwner
+        ? { updatedAt: serverTimestamp() }
+        : // Gir eier (og avsenderen) varsel om at noen har kommentert.
+          { lastCommentAt: serverTimestamp(), lastCommentByUid: author.uid }
+    );
+    await batch.commit();
   },
 
   async removeComment(feedbackId: string, commentId: string): Promise<void> {
+    if (isDevMock()) return devMockFeedback.removeComment(feedbackId, commentId);
     await deleteDoc(doc(db, FEEDBACKS_COLLECTION, feedbackId, "comments", commentId));
   },
 
   /** Sletter innspillet, kommentarene og de vedlagte bildene (bildene på beste forsøk). */
   async remove(id: string, attachments: FeedbackAttachment[] = []): Promise<void> {
+    if (isDevMock()) return devMockFeedback.remove(id);
     const comments = await getDocs(collection(db, FEEDBACKS_COLLECTION, id, "comments"));
-    await Promise.all(comments.docs.map((c) => deleteDoc(c.ref)));
-    await deleteDoc(doc(db, FEEDBACKS_COLLECTION, id));
+    // Kommentarene slettes først (i biter om nødvendig), og til slutt innspillet sammen med
+    // resten, så innspillet aldri blir stående igjen uten sine kommentarer.
+    const refs = comments.docs.map((c) => c.ref);
+    while (refs.length > BATCH_LIMIT) {
+      const chunk = writeBatch(db);
+      refs.splice(0, BATCH_LIMIT).forEach((r) => chunk.delete(r));
+      await chunk.commit();
+    }
+    const last = writeBatch(db);
+    refs.forEach((r) => last.delete(r));
+    last.delete(doc(db, FEEDBACKS_COLLECTION, id));
+    await last.commit();
     await Promise.all(
       attachments.map((att) => deleteObject(ref(storage, att.path)).catch(() => undefined))
     );

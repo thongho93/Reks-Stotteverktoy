@@ -4,10 +4,6 @@ import {
   Box,
   Button,
   IconButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
   Paper,
   Stack,
   TextField,
@@ -18,18 +14,28 @@ import { alpha, keyframes } from "@mui/material/styles";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandLessRoundedIcon from "@mui/icons-material/ExpandLessRounded";
+import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
-import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import SendRoundedIcon from "@mui/icons-material/SendRounded";
 
 import { FEEDBACK_COMMENT_MAX_LENGTH, FEEDBACK_MAX_LENGTH, feedbackApi } from "../services/feedbackApi";
-import { feedbackPageLabel, FEEDBACK_STATUS_COLOR, type Feedback, type FeedbackComment } from "../types";
+import { feedbackPageLabel, FEEDBACK_STATUS_COLOR, isOpenStatus, type Feedback, type FeedbackComment } from "../types";
 import FeedbackImages from "./FeedbackImages";
 import FeedbackProgress from "./FeedbackProgress";
 import FeedbackThread from "./FeedbackThread";
-import { CategoryChip, OutlineTag, StatusPill } from "./feedbackUi";
-import { FEEDBACK_ACCENT, formatDate, formatDateTime, useReadableColor } from "./feedbackUtils";
+import FeedbackVote from "./FeedbackVote";
+import ReleaseLink from "./ReleaseLink";
+import { CategoryChip, OutlineTag, PersonalDataWarning, StatusPill } from "./feedbackUi";
+import FeedbackMessageList from "./FeedbackMessageList";
+import {
+  FEEDBACK_ACCENT,
+  describeFeedbackError,
+  formatDate,
+  formatDateTime,
+  useNearViewport,
+  useReadableColor,
+} from "./feedbackUtils";
 import { hasNewForAuthor, hasNewForOwner, hasOwnerUpdate } from "../hooks/useFeedbackUpdates";
 
 // Kort blink rundt innspillet man ble sendt til fra varselet.
@@ -38,6 +44,13 @@ const flash = keyframes`
   50% { box-shadow: 0 0 0 8px rgba(143, 59, 201, 0.2); }
   100% { box-shadow: 0 0 0 0 rgba(143, 59, 201, 0); }
 `;
+
+/** Maks høyde på meldingsboksen på det lukkede kortet. Flere meldinger scroller i boksen. */
+const COLLAPSED_MESSAGES_HEIGHT = 220;
+
+/** Maks høyde på innspillsteksten. Lengre tekst scroller i boksen, og «Vis mer» gir mer plass. */
+const MESSAGE_COLLAPSED_HEIGHT = 120;
+const MESSAGE_OPEN_HEIGHT = 360;
 
 type Props = {
   item: Feedback;
@@ -85,17 +98,37 @@ export default function FeedbackCard({
     ? Math.max(item.createdAtMs, item.lastCommentAtMs)
     : Math.max(newIsOwnerActivity ? item.updatedAtMs : 0, item.lastCommentAtMs);
 
-  const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
   const [editing, setEditing] = React.useState(false);
   const [editText, setEditText] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  // Samtalen hentes først når kortet er åpent. Fremdriftslinjen øverst bruker den til datoene.
+  // Innspillsteksten har maks høyde og scroller. «Vis mer» gir mer plass uten å åpne samtalen.
+  const [messageOpen, setMessageOpen] = React.useState(false);
+  const [messageOverflows, setMessageOverflows] = React.useState(false);
+  const messageRef = React.useRef<HTMLDivElement | null>(null);
+  React.useLayoutEffect(() => {
+    const el = messageRef.current;
+    if (!el) return;
+    // scrollHeight er innholdets høyde uavhengig av maks høyde, så målingen stemmer både
+    // når boksen er lukket og åpen. Måles på nytt når bredden endres og teksten brytes om.
+    const measure = () => setMessageOverflows(el.scrollHeight > MESSAGE_COLLAPSED_HEIGHT + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [item.message, editing]);
+
+  // Samtalen hentes alltid, slik at meldingene vises på kortet uten å åpne det. Fremdriftslinjen
+  // øverst bruker den også til datoene.
   const [comments, setComments] = React.useState<FeedbackComment[] | null>(null);
   const [commentsError, setCommentsError] = React.useState<string | null>(null);
+  // Kommentarene hentes først når kortet er i nærheten av synsfeltet (eller åpnet), så en lang
+  // liste ikke åpner én lytter per kort med en gang.
+  const [cardRef, nearViewport] = useNearViewport();
+  const loadComments = nearViewport || expanded;
   React.useEffect(() => {
-    if (!expanded) return;
+    if (!loadComments) return;
     return feedbackApi.subscribeComments(
       item.id,
       (next) => {
@@ -104,13 +137,13 @@ export default function FeedbackCard({
       },
       () => setCommentsError("Kunne ikke hente samtalen akkurat nå.")
     );
-  }, [expanded, item.id]);
+  }, [item.id, loadComments]);
 
-  const canEdit = isMine && item.status !== "ferdig_behandlet";
+  const canEdit = isMine && isOpenStatus(item.status);
   const canDeleteOwn = isMine;
   const canComment = Boolean(me);
 
-  // Hurtigkommentar: skriv direkte fra det lukkede kortet. Etter sending åpnes samtalen.
+  // Hurtigkommentar: skriv direkte fra det lukkede kortet. Meldingen dukker opp i meldingsboksen.
   const [quickDraft, setQuickDraft] = React.useState("");
   const [quickSending, setQuickSending] = React.useState(false);
   const sendQuick = async () => {
@@ -122,9 +155,8 @@ export default function FeedbackCard({
       if (viewerIsOwner) await feedbackApi.ownerReply(item.id, text, null, me);
       else await feedbackApi.addComment(item.id, text, me, false);
       setQuickDraft("");
-      if (!expanded) onToggle();
-    } catch {
-      setError("Kunne ikke sende kommentaren. Prøv igjen.");
+    } catch (err) {
+      setError(`Kunne ikke sende kommentaren${describeFeedbackError("hurtigkommentar", err)}. Prøv igjen.`);
     } finally {
       setQuickSending(false);
     }
@@ -171,10 +203,9 @@ export default function FeedbackCard({
     }
   };
 
-  const showMenu = canEdit || canDeleteOwn;
-
   return (
     <Paper
+      ref={cardRef}
       id={`innspill-${item.id}`}
       component="article"
       variant="outlined"
@@ -254,54 +285,10 @@ export default function FeedbackCard({
             ) : (
               <StatusPill status={item.status} />
             )}
-            {showMenu && !viewerIsOwner && (
-              <>
-                <Tooltip title="Flere valg">
-                  <IconButton
-                    aria-label="Flere valg for innspillet ditt"
-                    onClick={(e) => setMenuAnchor(e.currentTarget)}
-                    sx={{ border: 1, borderColor: "divider", borderRadius: 2.5 }}
-                  >
-                    <MoreHorizRoundedIcon />
-                  </IconButton>
-                </Tooltip>
-                <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
-                  {canEdit && (
-                    <MenuItem
-                      onClick={() => {
-                        setMenuAnchor(null);
-                        setError(null);
-                        setEditText(item.message);
-                        setEditing(true);
-                      }}
-                    >
-                      <ListItemIcon>
-                        <EditOutlinedIcon fontSize="small" />
-                      </ListItemIcon>
-                      <ListItemText>Rediger</ListItemText>
-                    </MenuItem>
-                  )}
-                  {canDeleteOwn && (
-                    <MenuItem
-                      onClick={() => {
-                        setMenuAnchor(null);
-                        void remove();
-                      }}
-                      sx={{ color: "error.main" }}
-                    >
-                      <ListItemIcon sx={{ color: "inherit" }}>
-                        <DeleteOutlineRoundedIcon fontSize="small" />
-                      </ListItemIcon>
-                      <ListItemText>Slett</ListItemText>
-                    </MenuItem>
-                  )}
-                </Menu>
-              </>
-            )}
-            {viewerIsOwner && (
-              <Tooltip title="Slett innspill">
+            {(viewerIsOwner || canDeleteOwn) && (
+              <Tooltip title={viewerIsOwner ? "Slett innspill" : "Slett innspillet ditt"}>
                 <IconButton
-                  aria-label="Slett innspill"
+                  aria-label={viewerIsOwner ? "Slett innspill" : "Slett innspillet ditt"}
                   onClick={() => void remove()}
                   sx={{ border: 1, borderColor: "divider", borderRadius: 2.5 }}
                 >
@@ -348,34 +335,66 @@ export default function FeedbackCard({
                 </Stack>
               </Box>
             ) : (
-              <Box
-                sx={{
-                  px: 2,
-                  py: 1.5,
-                  borderRadius: 2.5,
-                  bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
-                }}
-              >
-              <Typography
-                sx={{
-                  fontSize: 15,
-                  lineHeight: 1.6,
-                  whiteSpace: "pre-wrap",
-                  ...(!expanded && {
-                    display: "-webkit-box",
-                    WebkitLineClamp: 3,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }),
-                }}
-              >
-                {item.message}
-                {item.editedAtMs ? (
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    (redigert)
+              <Box>
+                <Box sx={{ position: "relative" }}>
+                {canEdit && !viewerIsOwner && (
+                  <Tooltip title="Rediger innspillet">
+                    <IconButton
+                      size="small"
+                      aria-label="Rediger innspillet"
+                      onClick={() => {
+                        setError(null);
+                        setEditText(item.message);
+                        setEditing(true);
+                      }}
+                      sx={{
+                        position: "absolute",
+                        top: 6,
+                        right: messageOverflows ? 18 : 8,
+                        zIndex: 1,
+                        color: "text.secondary",
+                        "&:hover": { color: "text.primary" },
+                      }}
+                    >
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                <Box
+                  ref={messageRef}
+                  tabIndex={messageOverflows ? 0 : undefined}
+                  aria-label={messageOverflows ? "Innspillstekst, kan scrolles" : undefined}
+                  sx={{
+                    pl: 2,
+                    pr: canEdit && !viewerIsOwner ? 6 : 2,
+                    py: 1.5,
+                    borderRadius: 2.5,
+                    bgcolor: (theme) => alpha(theme.palette.text.primary, 0.05),
+                    maxHeight: messageOpen || expanded ? MESSAGE_OPEN_HEIGHT : MESSAGE_COLLAPSED_HEIGHT,
+                    overflowY: "auto",
+                  }}
+                >
+                  <Typography sx={{ fontSize: 15, lineHeight: 1.6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {item.message}
+                    {item.editedAtMs ? (
+                      <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                        (redigert)
+                      </Typography>
+                    ) : null}
                   </Typography>
-                ) : null}
-              </Typography>
+                </Box>
+                </Box>
+                {messageOverflows && !expanded && (
+                  <Button
+                    size="small"
+                    onClick={() => setMessageOpen((open) => !open)}
+                    aria-expanded={messageOpen}
+                    startIcon={messageOpen ? <ExpandLessRoundedIcon /> : <ExpandMoreRoundedIcon />}
+                    sx={{ mt: 0.5, textTransform: "none", fontWeight: 600, color: readable(FEEDBACK_ACCENT) }}
+                  >
+                    {messageOpen ? "Vis mindre" : "Vis mer"}
+                  </Button>
+                )}
               </Box>
             )}
           </Box>
@@ -395,6 +414,26 @@ export default function FeedbackCard({
             commentsError={commentsError}
           />
         )}
+        {!expanded && (
+          <>
+            {commentsError && (
+              <Typography variant="body2" color="error">
+                {commentsError}
+              </Typography>
+            )}
+            <FeedbackMessageList
+              item={item}
+              meUid={me?.uid ?? null}
+              viewerIsOwner={viewerIsOwner}
+              newSince={newSince}
+              comments={comments}
+              maxHeight={COLLAPSED_MESSAGES_HEIGHT}
+              hideWhenEmpty
+              showTitle
+              onError={setError}
+            />
+          </>
+        )}
         {!editing && !expanded && canComment && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <TextField
@@ -406,8 +445,9 @@ export default function FeedbackCard({
               placeholder="Skriv en kommentar eller svar …"
               value={quickDraft}
               onChange={(e) => setQuickDraft(e.target.value.slice(0, FEEDBACK_COMMENT_MAX_LENGTH))}
+              // Enter sender, Shift+Enter gir ny linje (likt som i samtalen). Ikke under tekstkomposisjon.
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void sendQuick();
                 }
@@ -435,6 +475,10 @@ export default function FeedbackCard({
           </Box>
         )}
 
+        {!editing && !expanded && canComment && <PersonalDataWarning text={quickDraft} />}
+
+        {!editing && item.status === "ferdig_behandlet" && item.releaseId && <ReleaseLink releaseId={item.releaseId} />}
+
         {!editing && (
           <Stack
             direction="row"
@@ -447,12 +491,15 @@ export default function FeedbackCard({
           >
             <Typography variant="body2" color="text.secondary">
               {item.status === "ferdig_behandlet"
-                ? `Ferdig ${formatDate(item.updatedAtMs)}`
-                : hasOwnerUpdate(item)
-                  ? `Oppdatert ${formatDate(item.updatedAtMs)}`
-                  : "Ingen svar ennå"}
+                ? `Løst ${formatDate(item.updatedAtMs)}`
+                : item.status === "avvist"
+                  ? `Avvist ${formatDate(item.updatedAtMs)}`
+                  : hasOwnerUpdate(item)
+                    ? `Oppdatert ${formatDate(item.updatedAtMs)}`
+                    : "Ingen svar ennå"}
             </Typography>
-                      <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <FeedbackVote item={item} meUid={me?.uid ?? null} onError={setError} />
               {viewerIsOwner && !expanded && item.status === "ikke_behandlet" && (
                 <Button
                   size="small"

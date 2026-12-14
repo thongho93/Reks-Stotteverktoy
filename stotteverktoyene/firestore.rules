@@ -529,20 +529,30 @@ service cloud.firestore {
               && request.resource.data.attachments.size() <= 3
             )
           )
-          && request.resource.data.createdAt is timestamp
-          && request.resource.data.updatedAt is timestamp;
+          // Tidsstemplene må være serverens tid, så ingen kan sette dem frem eller tilbake i tid.
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
       }
 
       function validFeedbackOwnerUpdate() {
         return request.resource.data.diff(resource.data).changedKeys().hasOnly([
             "status",
             "ownerReply",
-            "updatedAt"
+            "updatedAt",
+            "releaseId"
           ])
-          && request.resource.data.status in ["ikke_behandlet", "under_behandling", "ferdig_behandlet"]
+          && request.resource.data.status in ["ikke_behandlet", "under_behandling", "planlagt", "ferdig_behandlet", "avvist"]
           && request.resource.data.ownerReply is string
           && request.resource.data.ownerReply.size() <= 2000
-          && request.resource.data.updatedAt is timestamp;
+          // Id til endringen i «Hva er nytt» som løste saken (valgfritt, tom streng fjerner den).
+          && (
+            !("releaseId" in request.resource.data)
+            || (
+              request.resource.data.releaseId is string
+              && request.resource.data.releaseId.size() <= 40
+            )
+          )
+          && request.resource.data.updatedAt == request.time;
       }
 
       // Den som meldte inn saken kan rette teksten så lenge den ikke er ferdig behandlet.
@@ -550,6 +560,7 @@ service cloud.firestore {
       function validFeedbackAuthorEdit() {
         return resource.data.createdByUid == request.auth.uid
           && resource.data.status != "ferdig_behandlet"
+          && resource.data.status != "avvist"
           && request.resource.data.diff(resource.data).changedKeys().hasOnly([
             "message",
             "editedAt"
@@ -557,7 +568,7 @@ service cloud.firestore {
           && request.resource.data.message is string
           && request.resource.data.message.size() > 0
           && request.resource.data.message.size() <= 2000
-          && request.resource.data.editedAt is timestamp;
+          && request.resource.data.editedAt == request.time;
       }
 
       // Når noen kommenterer, merkes innspillet så eier og avsenderen kan varsles. Kun
@@ -567,8 +578,20 @@ service cloud.firestore {
             "lastCommentAt",
             "lastCommentByUid"
           ])
-          && request.resource.data.lastCommentAt is timestamp
+          && request.resource.data.lastCommentAt == request.time
           && request.resource.data.lastCommentByUid == request.auth.uid;
+      }
+
+      // «Gjelder meg også»: en aktiv bruker kan legge til eller fjerne seg selv i voterUids, og
+      // ingenting annet. Ingen kan sette eller fjerne andres stemme. updatedAt røres ikke.
+      function validFeedbackVote() {
+        return request.resource.data.diff(resource.data).changedKeys().hasOnly(["voterUids"])
+          && request.resource.data.voterUids is list
+          && request.resource.data.voterUids.size() <= 500
+          && request.resource.data.voterUids.toSet()
+            .difference(resource.data.get("voterUids", []).toSet()).hasOnly([request.auth.uid])
+          && resource.data.get("voterUids", []).toSet()
+            .difference(request.resource.data.voterUids.toSet()).hasOnly([request.auth.uid]);
       }
 
       // Innspill er delt internt: alle aktive medlemmer leser hele samlingen, så
@@ -578,7 +601,8 @@ service cloud.firestore {
       allow create: if isActiveMember() && validFeedbackCreate();
       allow update: if (isOwnerRole() && validFeedbackOwnerUpdate())
         || (isActiveMember() && validFeedbackAuthorEdit())
-        || (isActiveMember() && validFeedbackCommentActivity());
+        || (isActiveMember() && validFeedbackCommentActivity())
+        || (isActiveMember() && validFeedbackVote());
       // Avsender kan slette sin egen sak, uansett status.
       allow delete: if isOwnerRole()
         || (isActiveMember() && resource.data.createdByUid == request.auth.uid);
@@ -593,6 +617,8 @@ service cloud.firestore {
         allow get, list: if isActiveMember();
 
         allow create: if isActiveMember()
+          // Ingen kommentarer uten innspill (hindrer foreldreløse kommentarer).
+          && exists(/databases/$(database)/documents/feedbacks/$(feedbackId))
           && request.resource.data.keys().hasOnly([
             "message",
             "createdByUid",
@@ -608,7 +634,7 @@ service cloud.firestore {
             || (
               request.resource.data.kind == "status"
               && isOwnerRole()
-              && request.resource.data.status in ["ikke_behandlet", "under_behandling", "ferdig_behandlet"]
+              && request.resource.data.status in ["ikke_behandlet", "under_behandling", "planlagt", "ferdig_behandlet", "avvist"]
             )
           )
           && request.resource.data.message is string
@@ -617,7 +643,7 @@ service cloud.firestore {
           && request.resource.data.createdByUid == request.auth.uid
           && request.resource.data.createdByName is string
           && request.resource.data.isOwner == isOwnerRole()
-          && request.resource.data.createdAt is timestamp;
+          && request.resource.data.createdAt == request.time;
 
         allow update: if false;
         allow delete: if isOwnerRole()
