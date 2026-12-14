@@ -1,12 +1,19 @@
 
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { StandardTekst } from "../types";
+import type { StandardTekst, StandardTekstProductLink } from "../types";
 import { standardTeksterApi } from "../services/standardTeksterApi";
 
 type UseStandardTeksterResult = {
   items: StandardTekst[];
   setItems: React.Dispatch<React.SetStateAction<StandardTekst[]>>;
+
+  // Koblinger mellom preparat og tekst ligger utenfor «items» med vilje: å endre dem skal ikke
+  // bytte identitet på valgt tekst, for det nullstiller preparat og felt midt i utfyllingen.
+  productLinksById: Record<string, StandardTekstProductLink[]>;
+  setProductLinksById: React.Dispatch<
+    React.SetStateAction<Record<string, StandardTekstProductLink[]>>
+  >;
 
   selectedId: string | null;
   setSelectedId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -67,6 +74,19 @@ const reconcileItems = (
   if (!changed && result.every((it, i) => it === prev[i])) return prev;
   return result;
 };
+
+const toLinkMap = (items: StandardTekst[]): Record<string, StandardTekstProductLink[]> => {
+  const map: Record<string, StandardTekstProductLink[]> = {};
+  for (const it of items) {
+    if (it.productLinks?.length) map[it.id] = it.productLinks;
+  }
+  return map;
+};
+
+const sameLinkMap = (
+  a: Record<string, StandardTekstProductLink[]>,
+  b: Record<string, StandardTekstProductLink[]>,
+): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 const toDateOrNull = (value: unknown): Date | null => {
   if (!value) return null;
@@ -148,6 +168,9 @@ export async function readCachedOrFetchStandardTekster(): Promise<StandardTekst[
 
 export function useStandardTekster(): UseStandardTeksterResult {
   const [items, setItems] = useState<StandardTekst[]>([]);
+  const [productLinksById, setProductLinksById] = useState<
+    Record<string, StandardTekstProductLink[]>
+  >({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
@@ -167,6 +190,7 @@ export function useStandardTekster(): UseStandardTeksterResult {
       if (runId !== runIdRef.current) return;
 
       setItems(mapped);
+      setProductLinksById(toLinkMap(mapped));
       writeCachedItems(mapped);
       setSelectedId((prev) => {
         if (prev && mapped.some((it) => it.id === prev)) return prev;
@@ -191,6 +215,7 @@ export function useStandardTekster(): UseStandardTeksterResult {
     const cached = readCachedItems();
     if (cached?.length) {
       setItems(cached);
+      setProductLinksById(toLinkMap(cached));
       setSelectedId((prev) => {
         if (prev && cached.some((it) => it.id === prev)) return prev;
         return null;
@@ -203,6 +228,8 @@ export function useStandardTekster(): UseStandardTeksterResult {
     const unsubscribe = standardTeksterApi.subscribeAll(
       (mapped) => {
         setItems((prev) => reconcileItems(prev, mapped));
+        const links = toLinkMap(mapped);
+        setProductLinksById((prev) => (sameLinkMap(prev, links) ? prev : links));
         writeCachedItems(mapped);
         // Nullstill valget kun hvis den valgte teksten faktisk er slettet.
         setSelectedId((prev) => (prev && !mapped.some((it) => it.id === prev) ? null : prev));
@@ -248,6 +275,8 @@ export function useStandardTekster(): UseStandardTeksterResult {
   return {
     items,
     setItems,
+    productLinksById,
+    setProductLinksById,
     selectedId,
     setSelectedId,
     search,
