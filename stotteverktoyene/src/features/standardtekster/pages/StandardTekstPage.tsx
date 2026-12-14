@@ -68,10 +68,12 @@ import { useStandardTekstFavorites } from "../hooks/useStandardTekstFavorites";
 import FollowUpPanel from "../components/FollowUpPanel";
 import { isReplyText } from "../utils/replies";
 import PreparatPanel from "../components/PreparatPanel";
+import ProductLinksPanel from "../components/ProductLinksPanel";
+import { textHasLinkedProduct, type PickedProduct } from "../utils/productLinks";
 import type { ClockDay } from "../components/ClockTokenInput";
 import PinkSwitch from "../components/PinkSwitch";
 import { deleteStandardTekst } from "../utils/deleteStandardTekst";
-import type { StandardTekstFollowUp } from "../types";
+import type { StandardTekstFollowUp, StandardTekstProductLink } from "../types";
 import { logUsage } from "../../../shared/services/usage";
 import { useNavigationGuard } from "../../../shared/hooks/useNavigationGuard";
 import { PAGE_MAX_WIDTH, pageFrameSx } from "../../../app/pageLayout";
@@ -371,6 +373,8 @@ function parseOmeqStandardtekstPrefill(value: unknown): OMEQStandardtekstPrefill
   };
 }
 
+const NO_IDS: string[] = [];
+
 export default function StandardTekstPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -386,6 +390,8 @@ export default function StandardTekstPage() {
     error,
     filtered,
     selected,
+    productLinksById,
+    setProductLinksById,
   } = useStandardTekster();
   const { favorites, toggleFavorite, moveFavoriteTo } = useStandardTekstFavorites();
 
@@ -511,6 +517,44 @@ export default function StandardTekstPage() {
     removePreparatById,
     reformatPickedPreparats,
   } = usePreparatRows();
+
+  // Preparatene som er valgt nå, brukt til å anbefale tekster som er knyttet til dem.
+  const pickedProducts = useMemo<PickedProduct[]>(
+    () =>
+      preparatRows
+        .filter((r) => r.picked)
+        .map((r) => ({
+          key: String(r.pickedKey ?? r.picked),
+          label: r.baseText?.trim() || null,
+        })),
+    [preparatRows],
+  );
+  const recommendedIds = useMemo(() => {
+    if (pickedProducts.length === 0) return NO_IDS;
+    const ids = items
+      .filter(
+        (it) =>
+          it.isActive !== false && textHasLinkedProduct(productLinksById[it.id], pickedProducts),
+      )
+      .map((it) => it.id);
+    return ids.length ? ids : NO_IDS;
+  }, [items, productLinksById, pickedProducts]);
+  // Valg fra «Anbefalt» skal beholde preparatene som utløste anbefalingen.
+  const keepPreparatsOnNextSelectRef = useRef(false);
+
+  const saveProductLinks = useCallback(
+    async (textId: string, next: StandardTekstProductLink[]) => {
+      const previous = productLinksById[textId] ?? [];
+      setProductLinksById((map) => ({ ...map, [textId]: next }));
+      try {
+        await standardTeksterApi.setProductLinks(textId, next);
+      } catch (e) {
+        setProductLinksById((map) => ({ ...map, [textId]: previous }));
+        setErrorLocal(e instanceof Error ? e.message : "Kunne ikke lagre koblingen");
+      }
+    },
+    [productLinksById, setProductLinksById],
+  );
   const preparatSectionRef = useRef<HTMLDivElement | null>(null);
   const preparatSearchInputRef = useRef<HTMLInputElement | null>(null);
   const standardTekstSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1402,9 +1446,11 @@ export default function StandardTekstPage() {
       setPendingPalettePrefill(null);
       appliedPalettePrefillIdRef.current = pendingPalette.templateId;
     } else if (!shouldProtectCurrentSelection && !preserveInputsOnNextSelectRef.current) {
-      resetPreparatRows();
-      setVirkestoffByKey({});
-      setFormuleringByPreparatKey({});
+      if (!keepPreparatsOnNextSelectRef.current) {
+        resetPreparatRows();
+        setVirkestoffByKey({});
+        setFormuleringByPreparatKey({});
+      }
       setTallByIndex(buildInitialTallValues(activeTemplateContent));
       setAltByIndex({});
       setOptionalRemovedByIndex({});
@@ -1432,6 +1478,7 @@ export default function StandardTekstPage() {
 
     // Always clear the flag after handling a selection change
     preserveInputsOnNextSelectRef.current = false;
+    keepPreparatsOnNextSelectRef.current = false;
   }, [
     addPickedPreparat,
     activeTemplateContent,
@@ -2616,6 +2663,12 @@ export default function StandardTekstPage() {
             favorites={favorites}
             onToggleFavorite={toggleFavorite}
             onMoveFavorite={moveFavoriteTo}
+            recommendedIds={recommendedIds}
+            onSelectRecommended={(id) => {
+              if (guardSelect(id)) return;
+              if (id !== selectedId) keepPreparatsOnNextSelectRef.current = true;
+              setSelectedId(id);
+            }}
           />
         </Box>
         <Box
@@ -2933,6 +2986,26 @@ export default function StandardTekstPage() {
                   ) : null
                 }
                 categoryOptions={categoryOptions}
+                belowContent={
+                  canManageStandardTekster && selected && !lockBeforeEdit ? (
+                    <ProductLinksPanel
+                      links={productLinksById[selected.id] ?? []}
+                      picked={pickedProducts}
+                      onLink={(product) =>
+                        saveProductLinks(selected.id, [
+                          ...(productLinksById[selected.id] ?? []).filter((l) => l.key !== product.key),
+                          product,
+                        ])
+                      }
+                      onUnlink={(link) =>
+                        saveProductLinks(
+                          selected.id,
+                          (productLinksById[selected.id] ?? []).filter((l) => l.key !== link.key),
+                        )
+                      }
+                    />
+                  ) : null
+                }
               />
               </Box>
 

@@ -1,6 +1,18 @@
-import type { StandardTekst } from "../types";
+import type { StandardTekst, StandardTekstProductLink } from "../types";
 import { toDateMaybe } from "../utils/date";
 import { pickFirstNonEmptyString } from "../utils/strings";
+
+function mapProductLinks(raw: unknown): StandardTekstProductLink[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const links = raw
+    .map((item) => {
+      const key = typeof item?.key === "string" ? item.key.trim() : "";
+      const label = typeof item?.label === "string" ? item.label.trim() : "";
+      return key && label ? { key, label } : null;
+    })
+    .filter((link): link is StandardTekstProductLink => link !== null);
+  return links.length ? links : undefined;
+}
 
 export function mapDocToStandardTekst(id: string, data: Record<string, unknown>): StandardTekst {
   // Du kan endre feltnavnene her hvis databasen din bruker andre navn
@@ -46,6 +58,7 @@ export function mapDocToStandardTekst(id: string, data: Record<string, unknown>)
     content,
     isActive,
     followUps: followUps as any,
+    productLinks: mapProductLinks(data["productLinks"]),
     createdByName,
     updatedByName,
     updatedAt,

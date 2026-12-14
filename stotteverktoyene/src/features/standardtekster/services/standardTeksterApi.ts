@@ -12,7 +12,7 @@ import {
   increment,
 } from "firebase/firestore";
 import { db } from "../../../firebase/firebase";
-import type { StandardTekst, UpdateStandardTekstDto } from "../types";
+import type { StandardTekst, StandardTekstProductLink, UpdateStandardTekstDto } from "../types";
 import { mapDocToStandardTekst } from "../mappers/standardTekstMapper";
 
 const COL_NAME = "Standardtekster";
@@ -69,6 +69,11 @@ export const standardTeksterApi = {
     if (typeof patch.isActive === "boolean") payload.isActive = patch.isActive;
 
     await updateDoc(ref, payload);
+  },
+
+  // Egen skriving for koblinger: endrer ikke «sist oppdatert», siden teksten ikke er endret.
+  async setProductLinks(id: string, productLinks: StandardTekstProductLink[]): Promise<void> {
+    await updateDoc(doc(db, COL_NAME, id), { productLinks });
   },
 
   async createEmpty(actor?: StandardTekstActor): Promise<StandardTekst> {
