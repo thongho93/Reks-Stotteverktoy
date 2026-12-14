@@ -4,6 +4,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import UndoIcon from "@mui/icons-material/Undo";
+import { diffDays } from "../lib/calc";
 import type { ParsedUttak } from "../lib/parse";
 
 type Gruppe = { uttak: ParsedUttak[] };
@@ -12,6 +13,8 @@ type Props = {
   /** Alle innleste uttak gruppert per legemiddel, også de som er fjernet. */
   grupper: Map<string, Gruppe>;
   fjernede: ReadonlySet<string>;
+  /** Uttak etter denne datoen telles ikke med i beregningen. */
+  referansedato: Date;
   /** Fjerner eller gjenoppretter uttak i beregningen. */
   onEndre: (ids: string[], fjern: boolean) => void;
 };
@@ -33,7 +36,14 @@ const datoTekst = (u: ParsedUttak): string => {
  * foldes ut, med mulighet for å ta ut enkeltuttak eller hele legemidlet av beregningen.
  * Fjernede linjer blir stående (gjennomstreket) så de kan gjenopprettes.
  */
-export function UttakListe({ grupper, fjernede, onEndre }: Props) {
+/** Hvorfor et uttak ikke telles i beregningen, eller null hvis det telles. */
+const ikkeTellesGrunn = (u: ParsedUttak, referansedato: Date): string | null => {
+  if (u.dato == null || u.mengde == null) return "mangler dato eller mengde";
+  if (diffDays(referansedato, u.dato) < 0) return "etter referansedato";
+  return null;
+};
+
+export function UttakListe({ grupper, fjernede, referansedato, onEndre }: Props) {
   const [apen, setApen] = useState<Record<string, boolean>>({});
   const standardApen = grupper.size <= 3;
 
@@ -129,6 +139,7 @@ export function UttakListe({ grupper, fjernede, onEndre }: Props) {
               <Box component="ul" sx={{ listStyle: "none", m: 0, px: 1, pb: 1, pt: 0 }}>
                 {gruppe.uttak.map((u, i) => {
                   const fjernet = Boolean(u.id && fjernede.has(u.id));
+                  const grunn = u.annullert ? null : ikkeTellesGrunn(u, referansedato);
                   return (
                     <Box
                       component="li"
@@ -148,6 +159,20 @@ export function UttakListe({ grupper, fjernede, onEndre }: Props) {
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         {datoTekst(u)} · {mengdeTekst(u)}
                         {u.annullert ? " (annullert)" : ""}
+                        {grunn && !fjernet && (
+                          <Box
+                            component="span"
+                            sx={{
+                              display: "block",
+                              fontSize: 11.5,
+                              lineHeight: "15px",
+                              color: "warning.main",
+                              textDecoration: "none",
+                            }}
+                          >
+                            Telles ikke: {grunn}
+                          </Box>
+                        )}
                       </Box>
                       <Tooltip title={fjernet ? "Ta med i beregningen igjen" : "Fjern uttaket fra beregningen"}>
                         <IconButton

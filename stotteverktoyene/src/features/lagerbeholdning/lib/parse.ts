@@ -213,7 +213,8 @@ export const parseUttakLine = (line: string): ParsedUttak | null => {
 // En ny uttaks-record starter på en "N d."-linje (f.eks. "489 d." eller "10 d.").
 const isRecordStart = (line: string): boolean => /^\s*\d+\s*d\.?(?=$|\s)/i.test(line);
 
-export const parseUttakInput = (input: string): ParsedUttak[] => {
+// Deler innlimt tekst i én streng per uttak («N d.»-markør), eller per linje uten markører.
+const byggRecords = (input: string): string[] => {
   const lines = input
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -236,7 +237,14 @@ export const parseUttakInput = (input: string): ParsedUttak[] => {
   if (current) records.push(current.join(" "));
 
   // Fant vi ingen markører? Tolk hver linje som sin egen record.
-  const source = records.length > 0 ? records : lines;
-
-  return source.map(parseUttakLine).filter((u): u is ParsedUttak => u !== null);
+  return records.length > 0 ? records : lines;
 };
+
+export const parseUttakInput = (input: string): ParsedUttak[] =>
+  byggRecords(input)
+    .map(parseUttakLine)
+    .filter((u): u is ParsedUttak => u !== null);
+
+/** Uttak (som starter på «N d.») som ikke kunne tolkes og dermed ikke er med i beregningen. */
+export const finnAvvisteUttak = (input: string): string[] =>
+  byggRecords(input).filter((r) => parseUttakLine(r) === null);
