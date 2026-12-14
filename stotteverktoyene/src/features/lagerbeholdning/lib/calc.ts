@@ -191,9 +191,10 @@ const foldNavn = (s: string): string =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
-const felles = (a: string, b: string, fraSlutt: boolean): number => {
+// Antall like tegn fra begynnelsen.
+const fellesStart = (a: string, b: string): number => {
   let n = 0;
-  while (n < a.length && n < b.length && (fraSlutt ? a[a.length - 1 - n] === b[b.length - 1 - n] : a[n] === b[n])) n++;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
   return n;
 };
 
@@ -206,7 +207,13 @@ export const navnLignerVirkestoff = (varenavn: string, virkestoff: string): bool
   const ord = foldNavn(varenavn.trim().split(/\s+/)[0] ?? "");
   const stoff = foldNavn(virkestoff.trim().split(/\s+/)[0] ?? "");
   if (ord.length < 6 || stoff.length < 6) return false;
-  return felles(ord, stoff, false) >= 6 || felles(ord, stoff, true) >= 6;
+  // Samme begynnelse («Cetirizin»/«Cetirizin»), eller bare første bokstav er ulik
+  // («Estradiol»/«Østradiol»). Felles endelse teller ikke: «Diazepam» og «Oksazepam»
+  // eller «Primcillin» og «Flukloksacillin» er ulike virkestoffer.
+  return (
+    fellesStart(ord, stoff) >= 6 ||
+    (Math.abs(ord.length - stoff.length) <= 2 && fellesStart(ord.slice(1), stoff.slice(1)) >= 6)
+  );
 };
 
 /**
@@ -247,7 +254,7 @@ export const groupByVare = (
 ): Map<string, UttakGruppe> => {
   // Pass 1: kjør FEST-oppslag for alle, og lær hvilken FEST-gruppe en gitt
   // navnesignatur tilhører (fra varer som FAKTISK ble gjenkjent).
-  const matches = uttak.map((u) => (resolver ? resolver(u.varenavn) : null));
+  const matches = uttak.map((u) => (resolver ? resolver(u.varenavn, u.varenr) : null));
   const signaturTilGruppe = new Map<string, string>();
   uttak.forEach((u, i) => {
     const match = matches[i];
