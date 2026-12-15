@@ -423,21 +423,22 @@ export default function StandardTekstContent({
                   multiline
                   minRows={10}
                   label="Tekst"
-                  helperText="Tips: Ctrl+Space for søk av innsettingsfelt – eller bruk hurtigvalgene under."
+                  helperText="Tips: Shift+Space for søk av innsettingsfelt – eller bruk hurtigvalgene under."
                   value={draftContent}
                   inputRef={contentInputRef}
                   onChange={(e) => onDraftContentChange(e.target.value)}
                   onKeyDown={(e) => {
                     const isCmd = e.metaKey;
                     const isCtrl = e.ctrlKey;
+                    const isShift = e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
 
                     const isSpace = e.code === "Space" || e.key === " ";
                     const isK = (e.key || "").toLowerCase() === "k";
 
                     // Primary shortcuts:
-                    // - Ctrl+Space (works in browsers on all platforms)
+                    // - Shift+Space (Ctrl/Cmd+Space er tatt av globalt søk)
                     // - Cmd/Ctrl + K (works on Mac where Cmd+Space is typically reserved for Spotlight)
-                    const openToken = (isCtrl && isSpace) || ((isCmd || isCtrl) && isK);
+                    const openToken = (isShift && isSpace) || ((isCmd || isCtrl) && isK);
 
                     if (openToken) {
                       e.preventDefault();
@@ -521,7 +522,7 @@ export default function StandardTekstContent({
                       <Box component="code" sx={codeSx}>DOSERING</Box> eller{" "}
                       <Box component="code" sx={codeSx}>FORMULERING</Box>. Det blir automatisk et
                       utfyllingsfelt/chip som fylles ut før kopiering. Bruk hurtigvalgene over eller{" "}
-                      <Box component="code" sx={codeSx}>Ctrl+Space</Box>. Nummererte varianter
+                      <Box component="code" sx={codeSx}>Shift+Space</Box>. Nummererte varianter
                       (<Box component="code" sx={codeSx}>TALL1</Box>,{" "}
                       <Box component="code" sx={codeSx}>FORMULERING2</Box>) knytter feltet til
                       preparat 1/2.
