@@ -6,6 +6,9 @@ import { MELKE_TAB_ID, NUTRITION_TAB_ID } from "./queryKeys";
 // Faste faner i Produkt og råd (ikke lagret i Firestore).
 export const MIGRENE_TAB_ID = "__migrene__";
 
+// Legemiddelråd er en vanlig fane som kan flyttes sammen med dokumentfanene.
+export const PRODUCT_TAB_ID = "__produkt__";
+
 export const VIRTUAL_SIDEBAR_IDS = [NUTRITION_TAB_ID, MELKE_TAB_ID, "__tryggmamma__", "__knuse__", MIGRENE_TAB_ID] as const;
 
 export const VIRTUAL_TAB_LABELS: Record<string, string> = {
@@ -14,6 +17,7 @@ export const VIRTUAL_TAB_LABELS: Record<string, string> = {
   __tryggmamma__: "Tryggmamma",
   __knuse__: "Knuse-/delelisten",
   [MIGRENE_TAB_ID]: "Migrene",
+  [PRODUCT_TAB_ID]: "Legemiddelråd",
 };
 
 export const FAGLIG_SIDEBAR_ORDER_KEY = "faglig-sidebar-order";
@@ -27,9 +31,10 @@ export function isVirtualTabId(id: string | null | undefined): boolean {
  * rekkefølge settes først, nye dokumenter sist.
  */
 export function orderTabIds(docIds: string[], saved: string[]): string[] {
-  const allIds: string[] = [...VIRTUAL_SIDEBAR_IDS, ...docIds];
+  const builtInIds: string[] = [PRODUCT_TAB_ID, ...VIRTUAL_SIDEBAR_IDS];
+  const allIds: string[] = [...builtInIds, ...docIds];
   const kept = saved.filter((id) => allIds.includes(id));
-  const missingBuiltIn = VIRTUAL_SIDEBAR_IDS.filter((id) => !kept.includes(id));
+  const missingBuiltIn = builtInIds.filter((id) => !kept.includes(id));
   const missingDocs = allIds.filter((id) => !kept.includes(id) && !(missingBuiltIn as string[]).includes(id));
   return [...missingBuiltIn, ...kept, ...missingDocs];
 }
