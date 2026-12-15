@@ -189,6 +189,73 @@ function normalizeTemplateContent(text: string): string {
   return migrateLegacyClockTallTokens(sanitizeFarmasoytSignature(text));
 }
 
+type StandardTekstDraftFields = {
+  title: string;
+  category: string;
+  content: string;
+  followUps: StandardTekstFollowUp[];
+};
+
+// Er utkastet forskjellig fra det som er lagret? Brukes både til å advare før endringer går
+// tapt og til å avgjøre om et mellomlagret utkast er verdt å gjenopprette.
+function standardtekstDraftDiffers(
+  saved: { title?: string; category?: string; content?: string; followUps?: StandardTekstFollowUp[] },
+  draft: StandardTekstDraftFields,
+): boolean {
+  if (draft.title !== (saved.title ?? "")) return true;
+  if (draft.category.trim() !== (saved.category ?? "").trim()) return true;
+  if (normalizeTemplateContent(draft.content) !== normalizeTemplateContent(saved.content ?? "")) return true;
+  const key = (list: StandardTekstFollowUp[] | undefined) => JSON.stringify((list ?? []).map((f) => [f.id, f.label]));
+  return key(draft.followUps) !== key(saved.followUps);
+}
+
+// Mellomlagrer utkast i nettleseren mens en tekst redigeres, så en krasj eller en lukket fane
+// ikke koster det du har skrevet. Utkastet hører til én versjon av teksten (baseMs) og
+// kastes hvis noen har lagret en nyere versjon siden.
+const DRAFT_STORAGE_PREFIX = "standardtekst-utkast:";
+type StoredStandardTekstDraft = StandardTekstDraftFields & { baseMs: number; savedAtMs: number };
+
+function readStoredDraft(id: string): StoredStandardTekstDraft | null {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_PREFIX + id);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredStandardTekstDraft>;
+    if (
+      typeof parsed.title !== "string" ||
+      typeof parsed.category !== "string" ||
+      typeof parsed.content !== "string" ||
+      !Array.isArray(parsed.followUps) ||
+      typeof parsed.baseMs !== "number" ||
+      typeof parsed.savedAtMs !== "number"
+    ) {
+      return null;
+    }
+    return parsed as StoredStandardTekstDraft;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDraft(id: string, draft: StoredStandardTekstDraft): void {
+  try {
+    window.localStorage.setItem(DRAFT_STORAGE_PREFIX + id, JSON.stringify(draft));
+  } catch {
+    // Lokal lagring kan være full eller blokkert; utkastet er da bare ikke mellomlagret.
+  }
+}
+
+function clearStoredDraft(id: string): void {
+  try {
+    window.localStorage.removeItem(DRAFT_STORAGE_PREFIX + id);
+  } catch {
+    // Ingenting å rydde hvis lokal lagring er blokkert.
+  }
+}
+
+function formatDraftTime(ms: number): string {
+  return new Date(ms).toLocaleString("nb-NO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
 function formatClockTallValue(time: string, day: ClockTallDay): string {
   const trimmedTime = (time ?? "").trim();
   if (!trimmedTime) return "";
@@ -504,6 +571,12 @@ export default function StandardTekstPage() {
   );
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [leaveActionBusy, setLeaveActionBusy] = useState(false);
+  // Dialog for ulagrede endringer i en eksisterende tekst (egen fra «Ny standardtekst»-vakten).
+  const [unsavedOpen, setUnsavedOpen] = useState(false);
+  // Når et mellomlagret utkast ble satt inn ved start av redigering (tidspunktet det ble lagret).
+  const [restoredDraftAt, setRestoredDraftAt] = useState<number | null>(null);
+  // Noen andre lagret denne teksten mens du redigerte.
+  const [remoteChangedWhileEditing, setRemoteChangedWhileEditing] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -1283,8 +1356,58 @@ export default function StandardTekstPage() {
     return next;
   }, [selected, firstName, pickedPreparats, activeTemplateContent, clockTime]);
 
+  // Er det ulagrede endringer i en eksisterende tekst som redigeres? «Ny standardtekst» har sin egen vakt.
+  const hasUnsavedEdits = useMemo(() => {
+    if (!isEditing || !selected || isEmptyNewDraftItem(selected)) return false;
+    return standardtekstDraftDiffers(selected, {
+      title: draftTitle,
+      category: draftCategory,
+      content: draftContent,
+      followUps: draftFollowUps,
+    });
+  }, [draftCategory, draftContent, draftFollowUps, draftTitle, isEditing, isEmptyNewDraftItem, selected]);
+
+  const isEditingRef = useRef(isEditing);
+  const hasUnsavedEditsRef = useRef(hasUnsavedEdits);
+  const lastSyncedSelectedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    isEditingRef.current = isEditing;
+    hasUnsavedEditsRef.current = hasUnsavedEdits;
+  }, [hasUnsavedEdits, isEditing]);
+
+  // Mellomlagre utkastet mens du skriver. Fjernes igjen hvis du endrer tilbake til det lagrede.
+  useEffect(() => {
+    if (!isEditing || !selected || isEmptyNewDraftItem(selected)) return undefined;
+    if (!hasUnsavedEdits) {
+      clearStoredDraft(selected.id);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      writeStoredDraft(selected.id, {
+        title: draftTitle,
+        category: draftCategory,
+        content: draftContent,
+        followUps: draftFollowUps,
+        baseMs: selected.updatedAt instanceof Date ? selected.updatedAt.getTime() : 0,
+        savedAtMs: Date.now(),
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [draftCategory, draftContent, draftFollowUps, draftTitle, hasUnsavedEdits, isEditing, isEmptyNewDraftItem, selected]);
+
   // Når valgt tekst endres, sync draft og avslutt redigering
   useEffect(() => {
+    // Samme tekst oppdatert utenfra (en kollega lagret) mens du har ulagrede endringer:
+    // behold utkastet og redigeringen, og si fra, i stedet for å nullstille alt stille.
+    const sameSelection = lastSyncedSelectedIdRef.current === selectedId;
+    lastSyncedSelectedIdRef.current = selectedId;
+    if (sameSelection && isEditingRef.current && hasUnsavedEditsRef.current) {
+      setRemoteChangedWhileEditing(true);
+      return;
+    }
+    setRestoredDraftAt(null);
+    setRemoteChangedWhileEditing(false);
+
     const shouldAutoEditNew = Boolean(
       canManageStandardTekster && selected && selected.title === "Ny standardtekst",
     );
@@ -1600,10 +1723,41 @@ export default function StandardTekstPage() {
     setFollowUpPick(null);
     setFollowUpLabel("");
     setEditingFollowUpId(null);
+    setRestoredDraftAt(null);
+    setRemoteChangedWhileEditing(false);
+
+    // Et mellomlagret utkast fra en tidligere økt settes inn igjen hvis teksten ikke er endret siden.
+    const stored = readStoredDraft(selected.id);
+    if (stored) {
+      const baseMs = selected.updatedAt instanceof Date ? selected.updatedAt.getTime() : 0;
+      if (stored.baseMs === baseMs && standardtekstDraftDiffers(selected, stored)) {
+        setDraftTitle(stored.title);
+        setDraftCategory(stored.category);
+        setDraftContent(stored.content);
+        setDraftFollowUps(stored.followUps);
+        setRestoredDraftAt(stored.savedAtMs);
+      } else {
+        clearStoredDraft(selected.id);
+      }
+    }
     setIsEditing(true);
   };
 
+  // «Forkast utkastet» i varselet om gjenopprettet utkast: tilbake til den lagrede teksten, fortsatt i redigering.
+  const discardRestoredDraft = () => {
+    if (!selected) return;
+    clearStoredDraft(selected.id);
+    setDraftTitle(selected.title ?? "");
+    setDraftCategory(selected.category ?? "");
+    setDraftContent(normalizeTemplateContent(selected.content ?? ""));
+    setDraftFollowUps((selected.followUps ?? []) as StandardTekstFollowUp[]);
+    setRestoredDraftAt(null);
+  };
+
   const cancelEdit = () => {
+    if (selected) clearStoredDraft(selected.id);
+    setRestoredDraftAt(null);
+    setRemoteChangedWhileEditing(false);
     setDraftTitle(selected?.title ?? "");
     setDraftCategory(selected?.category ?? "");
     setDraftContent(normalizeTemplateContent(selected?.content ?? ""));
@@ -1676,6 +1830,9 @@ export default function StandardTekstPage() {
       setFollowUpLabel("");
       setEditingFollowUpId(null);
 
+      clearStoredDraft(selected.id);
+      setRestoredDraftAt(null);
+      setRemoteChangedWhileEditing(false);
       setIsEditing(false);
       return true;
     } catch (e) {
@@ -2506,25 +2663,39 @@ export default function StandardTekstPage() {
 
   const guardLeave = useCallback(
     (targetPath: string): boolean => {
-      if (!isEmptyNewDraftItem(selected)) return false;
-      pendingActionRef.current = () => navigate(targetPath);
-      setLeaveConfirmOpen(true);
-      return true;
+      if (isEmptyNewDraftItem(selected)) {
+        pendingActionRef.current = () => navigate(targetPath);
+        setLeaveConfirmOpen(true);
+        return true;
+      }
+      if (hasUnsavedEdits) {
+        pendingActionRef.current = () => navigate(targetPath);
+        setUnsavedOpen(true);
+        return true;
+      }
+      return false;
     },
-    [selected, isEmptyNewDraftItem, navigate],
+    [selected, isEmptyNewDraftItem, hasUnsavedEdits, navigate],
   );
 
   // Kalles før vi bytter til en annen standardtekst i sidebar-listen/søket.
   // Returnerer true hvis byttet ble stanset (dialog vist i stedet).
   const guardSelect = useCallback(
     (targetId: string): boolean => {
-      if (!isEmptyNewDraftItem(selected)) return false;
       if (targetId === selected?.id) return false;
-      pendingActionRef.current = () => setSelectedId(targetId);
-      setLeaveConfirmOpen(true);
-      return true;
+      if (isEmptyNewDraftItem(selected)) {
+        pendingActionRef.current = () => setSelectedId(targetId);
+        setLeaveConfirmOpen(true);
+        return true;
+      }
+      if (hasUnsavedEdits) {
+        pendingActionRef.current = () => setSelectedId(targetId);
+        setUnsavedOpen(true);
+        return true;
+      }
+      return false;
     },
-    [selected, isEmptyNewDraftItem, setSelectedId],
+    [selected, isEmptyNewDraftItem, hasUnsavedEdits, setSelectedId],
   );
 
   useEffect(() => {
@@ -2542,7 +2713,7 @@ export default function StandardTekstPage() {
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (!isEmptyNewDraftItem(selectedRef.current)) return;
+      if (!isEmptyNewDraftItem(selectedRef.current) && !hasUnsavedEditsRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -2584,6 +2755,43 @@ export default function StandardTekstPage() {
       const ok = await saveEdit();
       if (!ok) return;
       setLeaveConfirmOpen(false);
+      const runPendingAction = pendingActionRef.current;
+      pendingActionRef.current = null;
+      runPendingAction?.();
+    } finally {
+      setLeaveActionBusy(false);
+    }
+  };
+
+  // Avbryt-knappen: spør først hvis noe er endret.
+  const requestCancelEdit = () => {
+    if (hasUnsavedEdits) {
+      pendingActionRef.current = null;
+      setUnsavedOpen(true);
+      return;
+    }
+    cancelEdit();
+  };
+
+  const handleUnsavedContinue = () => {
+    setUnsavedOpen(false);
+    pendingActionRef.current = null;
+  };
+
+  const handleUnsavedDiscard = () => {
+    setUnsavedOpen(false);
+    cancelEdit();
+    const runPendingAction = pendingActionRef.current;
+    pendingActionRef.current = null;
+    runPendingAction?.();
+  };
+
+  const handleUnsavedSave = async () => {
+    setLeaveActionBusy(true);
+    try {
+      const ok = await saveEdit();
+      if (!ok) return;
+      setUnsavedOpen(false);
       const runPendingAction = pendingActionRef.current;
       pendingActionRef.current = null;
       runPendingAction?.();
@@ -2838,6 +3046,25 @@ export default function StandardTekstPage() {
                 </Alert>
               )}
 
+              {isEditing && restoredDraftAt !== null && (
+                <Alert
+                  severity="info"
+                  sx={{ mb: 1.25, mt: 2 }}
+                  action={
+                    <Button color="inherit" size="small" onClick={discardRestoredDraft}>
+                      Forkast utkastet
+                    </Button>
+                  }
+                >
+                  Gjenopprettet et ulagret utkast fra {formatDraftTime(restoredDraftAt)}.
+                </Alert>
+              )}
+              {isEditing && remoteChangedWhileEditing && (
+                <Alert severity="warning" sx={{ mb: 1.25, mt: 2 }} onClose={() => setRemoteChangedWhileEditing(false)}>
+                  Noen andre har lagret denne teksten mens du redigerte. Lagrer du nå, overskrives deres endringer.
+                </Alert>
+              )}
+
               <StandardTekstContent
                 selected={selected}
                 loading={loading}
@@ -2850,7 +3077,7 @@ export default function StandardTekstPage() {
                 onDraftTitleChange={setDraftTitle}
                 onDraftCategoryChange={setDraftCategory}
                 onDraftContentChange={setDraftContent}
-                onCancel={cancelEdit}
+                onCancel={requestCancelEdit}
                 onSave={saveEdit}
                 onStartEdit={startEdit}
                 onDelete={requestDelete}
@@ -3139,6 +3366,27 @@ export default function StandardTekstPage() {
           </Button>
           <Button
             onClick={handleSaveAndLeave}
+            variant="contained"
+            disabled={leaveActionBusy || !draftContent.trim()}
+          >
+            {leaveActionBusy ? "Lagrer..." : "Lagre"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={unsavedOpen} onClose={handleUnsavedContinue}>
+        <DialogTitle>Du har ulagrede endringer</DialogTitle>
+        <DialogContent>
+          Endringene i «{selected?.title}» er ikke lagret. Lagre dem, forkast dem, eller fortsett å redigere.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleUnsavedContinue} disabled={leaveActionBusy}>
+            Fortsett å redigere
+          </Button>
+          <Button onClick={handleUnsavedDiscard} color="error" disabled={leaveActionBusy}>
+            Forkast endringer
+          </Button>
+          <Button
+            onClick={handleUnsavedSave}
             variant="contained"
             disabled={leaveActionBusy || !draftContent.trim()}
           >
