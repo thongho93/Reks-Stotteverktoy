@@ -1,3 +1,27 @@
+import type { RoutineVersion } from "./routineStore";
+
+/** Tittelen på mock-rutinen som i dev later som om en kollega redigerer den. */
+export const DEV_MOCK_PRESENCE_TITLE = "Varemottak";
+
+/** Kun dev: oppdiktede eldre versjoner, så historikk-dialogen kan prøves uten Firestore. */
+export function buildMockRoutineVersions(routineId: string, nowMs: number): RoutineVersion[] {
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+  const make = (n: number, ago: number, by: string, html: string): RoutineVersion => ({
+    id: routineId + "-v" + n,
+    title: "Eldre versjon " + n,
+    content: html,
+    updatedAtMs: nowMs - ago - HOUR,
+    updatedByName: by,
+    savedAtMs: nowMs - ago,
+  });
+  return [
+    make(3, 2 * HOUR, "Ingrid", "<h1>Eksempel</h1><p>Nyeste eldre versjon: med <strong>én ekstra setning</strong> om kontroll.</p><ul><li>Punkt A</li><li>Punkt B</li></ul>"),
+    make(2, 1 * DAY, "Kari", "<h1>Eksempel</h1><p>Forrige dags versjon, uten punktlisten.</p>"),
+    make(1, 9 * DAY, "Ukjent bruker", "<p>Aller første utkast.</p>"),
+  ];
+}
+
 // Kun dev: oppdiktede rutiner som vises når fake admin (VITE_DEV_ADMIN) er på og det ikke
 // finnes noen Firebase-bruker. Ingenting her skrives til Firestore. Alt er oppdiktet og
 // skal ikke leses som faglige eller interne instrukser.
@@ -11,6 +35,7 @@ export type DevMockRoutineDocument = {
   updatedByName: string | null;
   parentId: string | null;
   emoji: string | null;
+  order: number;
 };
 
 const HOUR = 3_600_000;
@@ -35,9 +60,10 @@ export function buildMockRoutineDocuments(now: number = Date.now()): DevMockRout
     updatedByName: opts.by ?? null,
     parentId: opts.parentId ? `mock-rutine-${opts.parentId}` : null,
     emoji: opts.emoji ?? null,
+    order: 0, // settes etter listeplassering under
   });
 
-  return [
+  const docs: DevMockRoutineDocument[] = [
     make(
       "velkommen",
       "Velkommen til rutinene",
@@ -149,6 +175,24 @@ export function buildMockRoutineDocuments(now: number = Date.now()): DevMockRout
       { emoji: "🎓", by: "Ingrid", ago: 15 * DAY }
     ),
 
+    make(
+      "handbok",
+      "Håndbok for vakten (lang rutine)",
+      `<h1>Håndbok for vakten</h1>
+<p>Lang testrutine med flere overskrifter, brukt til å prøve innholdsfortegnelsen.</p>
+<h2>Åpning</h2>
+<p>Dette er avsnitt 1 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 2 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 3 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 4 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 5 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 6 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>
+<h2>Gjennom dagen</h2>
+<p>Dette er avsnitt 1 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 2 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 3 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 4 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 5 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 6 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>
+<h2>Stenging</h2>
+<p>Dette er avsnitt 1 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 2 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 3 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 4 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 5 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>\n<p>Dette er avsnitt 6 med fyllstoff som bare finnes for å få siden til å bli lang nok til å teste innholdsfortegnelsen og rulling i lesemodus.</p>
+<h2>Ved avvik</h2>
+<p>Meld avvik til vakthavende farmasøyt så snart som mulig.</p>`,
+      { emoji: "📖", by: "Ingrid", ago: 8 * DAY }
+    ),
+
     make("tom", "Tom fane (test av plassholder)", "", { emoji: "📝", ago: 30 * DAY }),
   ];
+
+  return docs.map((item, index) => ({ ...item, order: (index + 1) * 1000 }));
 }
