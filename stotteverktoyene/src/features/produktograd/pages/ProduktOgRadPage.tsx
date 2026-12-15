@@ -849,6 +849,10 @@ export default function ProduktOgRadPage() {
   // Flisene på forsiden: samme faner og rekkefølge som fanelinjen.
   const homeTiles = useMemo<HomeTile[]>(() => {
     const described: Record<string, { description: string; meta?: string; Icon: HomeTile["Icon"] }> = {
+      [PRODUCT_TAB_KEY]: {
+        description: "Råd per virkestoff. Søk på ATC-kode, varenummer eller produktnavn.",
+        Icon: MedicationRoundedIcon,
+      },
       __nutrition__: {
         description: "Finn næringsdrikker, sondeernæring og fortykningsmidler ut fra tilstand, egenskap og alder.",
         Icon: RestaurantRoundedIcon,
@@ -885,18 +889,12 @@ export default function ProduktOgRadPage() {
     });
     return [
       {
-        key: PRODUCT_TAB_KEY,
-        label: "Legemiddelråd",
-        description: "Råd per virkestoff. Søk på ATC-kode, varenummer eller produktnavn.",
-        Icon: MedicationRoundedIcon,
-      },
-      ...docTiles,
-      {
         key: ROUTINES_TAB_KEY,
         label: "Rutiner",
         description: "Felles rutinedokumenter med søk.",
         Icon: EventNoteRoundedIcon,
       },
+      ...docTiles,
     ];
   }, [orderedTabIds, fagligDocById]);
 
