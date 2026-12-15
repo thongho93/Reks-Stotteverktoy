@@ -40,10 +40,54 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DriveFileRenameOutlineIcon from "@mui/icons-material/DriveFileRenameOutline";
 import EmojiEmotionsOutlinedIcon from "@mui/icons-material/EmojiEmotionsOutlined";
 import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import CheckIcon from "@mui/icons-material/Check";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import FormatIndentDecreaseIcon from "@mui/icons-material/FormatIndentDecrease";
+import HistoryIcon from "@mui/icons-material/History";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "../../../firebase/firebase";
 import { DEV_ADMIN, useAuthUser } from "../../../app/auth/useAuthUser";
-import { buildMockRoutineDocuments } from "../devMockRoutines";
+import { DEV_MOCK_PRESENCE_TITLE, buildMockRoutineDocuments, buildMockRoutineVersions } from "../devMockRoutines";
+import {
+  EMPTY_ROUTINE_STORE,
+  MAX_ROUTINE_DEPTH,
+  canMoveRoutine,
+  computeRoutineChanges,
+  extractRoutineHeadings,
+  flattenRoutineTree,
+  getRoutineDepth,
+  isRoutineDescendant,
+  markRoutinesSaved,
+  mergeRemoteRoutines,
+  moveRoutine,
+  moveRoutineStep,
+  nextRoutineOrder,
+  routineAncestorIds,
+  routineChildCounts,
+  routineSiblings,
+  shouldArchiveRoutineVersion,
+  visibleRoutineRows,
+  type RoutineDocument,
+  type RoutineStore,
+  type RoutineVersion,
+} from "../routineStore";
+import {
+  ROUTINE_PRESENCE_FRESH_MS,
+  ROUTINE_PRESENCE_HEARTBEAT_MS,
+  archiveRoutineVersion,
+  clearRoutinePresence,
+  listRoutineVersions,
+  migrateLegacyRoutines,
+  subscribeRoutinePresence,
+  subscribeRoutines,
+  touchRoutinePresence,
+  writeRoutineChanges,
+  type RoutinePresence,
+} from "../routineApi";
 import { ROUTINE_TAB_QUERY_KEY, ROUTINE_DOC_QUERY_KEY } from "../../produktograd/queryKeys";
 import {
   ROUTINE_ALLOWED_STYLE_PROPS,
@@ -53,15 +97,43 @@ import {
   sanitizeRichHtml,
 } from "../../../shared/lib/richText";
 
-const SHARED_ROUTINES_COLLECTION = "sharedRoutines";
-const SHARED_ROUTINES_DOC_ID = "global";
 // Valgt rutine er personlig (lagres lokalt), ikke delt mellom brukere.
 const ROUTINE_SELECTED_STORAGE_KEY = "rutiner-valgt-id";
+const ROUTINE_COLLAPSED_STORAGE_KEY = "rutiner-skjulte-ider";
+
+/** Rutiner brukeren har lukket i listen (lagres lokalt, per nettleser). */
+function readCollapsedRoutineIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(ROUTINE_COLLAPSED_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
 // Vent litt etter siste tastetrykk før hele rutinedokumentet lagres.
 const ROUTINE_SAVE_DELAY_MS = 1000;
 const ROUTINE_UNDO_DELETE_MS = 10000;
 
 type RoutineSaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
+
+// Fast id for den første rutinen som opprettes i en tom samling, så to som åpner siden
+// samtidig ikke lager hver sin «Fane 1».
+const DEFAULT_ROUTINE_ID = "routine-fane-1";
+const ROUTINE_MAX_NEW_DEPTH_MESSAGE = "Rutinene kan ikke ligge flere nivå ned.";
+const ROUTINE_HIGHLIGHT_NAME = "rutine-sok";
+type RoutineDropZone = "before" | "inside" | "after";
+
+// Rensing er dyr (HTML parses), og samme innhold sjekkes ofte. Husk de siste resultatene.
+const routineSanitizeCache = new Map<string, string>();
+function sanitizeRoutineContent(html: string): string {
+  const cached = routineSanitizeCache.get(html);
+  if (cached !== undefined) return cached;
+  const clean = sanitizeRichHtml(html, ROUTINE_ALLOWED_STYLE_PROPS);
+  if (routineSanitizeCache.size > 300) routineSanitizeCache.clear();
+  routineSanitizeCache.set(html, clean);
+  return clean;
+}
 
 function readSavedRoutineSelection(): string | null {
   try {
@@ -94,17 +166,6 @@ const ROUTINE_EMOJI_CATEGORIES = [
   { id: "objects", label: "Objekter", icon: "💡" },
   { id: "symbols", label: "Symboler", icon: "🏁" },
 ] as const;
-
-type RoutineDocument = {
-  id: string;
-  title: string;
-  content: string;
-  updatedAtMs: number;
-  updatedByUid?: string | null;
-  updatedByName?: string | null;
-  parentId?: string | null;
-  emoji?: string | null;
-};
 
 type RoutineTextStyle = (typeof ROUTINE_TEXT_STYLE_OPTIONS)[number]["value"];
 type RoutineEmojiCategory = (typeof ROUTINE_EMOJI_CATEGORIES)[number]["id"];
@@ -306,12 +367,6 @@ const ROUTINE_EMOJI_OPTIONS: RoutineEmojiOption[] = [
   { emoji: "🔻", label: "Trekant ned", keywords: ["ned", "pil"], category: "symbols" },
 ];
 
-function toMillis(value: any): number {
-  if (value && typeof value.toMillis === "function") return value.toMillis();
-  if (value && typeof value.seconds === "number") return value.seconds * 1000;
-  return 0;
-}
-
 function formatDateTime(ms: number): string {
   if (!ms) return "";
   return new Date(ms).toLocaleString("nb-NO", {
@@ -420,33 +475,6 @@ function normalizeRoutineContent(raw: string): string {
   return `<p>${escaped}</p>`;
 }
 
-function getRoutineDepth(doc: RoutineDocument, byId: Map<string, RoutineDocument>): number {
-  let depth = 0;
-  let current = doc.parentId ?? null;
-  let guard = 0;
-  while (current && guard < 12) {
-    const parent = byId.get(current);
-    if (!parent) break;
-    depth += 1;
-    current = parent.parentId ?? null;
-    guard += 1;
-  }
-  return depth;
-}
-
-function isRoutineDescendant(doc: RoutineDocument, ancestorId: string, byId: Map<string, RoutineDocument>): boolean {
-  let current = doc.parentId ?? null;
-  let guard = 0;
-  while (current && guard < 24) {
-    if (current === ancestorId) return true;
-    const parent = byId.get(current);
-    if (!parent) break;
-    current = parent.parentId ?? null;
-    guard += 1;
-  }
-  return false;
-}
-
 function mapFirebaseError(error: unknown, fallback: string): string {
   const firebaseError = error as FirebaseError | undefined;
   const code = firebaseError?.code ?? "";
@@ -478,7 +506,18 @@ export default function TilbakemeldingPage() {
 
   const { user, firstName } = useAuthUser();
 
-  const [routineDocuments, setRoutineDocuments] = React.useState<RoutineDocument[]>([]);
+  // Lokal liste + det vi sist så på serveren. Forskjellen er det som skal lagres.
+  const [routineStore, setRoutineStore] = React.useState<RoutineStore>(EMPTY_ROUTINE_STORE);
+  const routineDocuments = routineStore.docs;
+  const setRoutineDocuments = React.useCallback(
+    (update: RoutineDocument[] | ((prev: RoutineDocument[]) => RoutineDocument[])) => {
+      setRoutineStore((current) => {
+        const docs = typeof update === "function" ? update(current.docs) : update;
+        return docs === current.docs ? current : { ...current, docs };
+      });
+    },
+    []
+  );
   const [selectedRoutineDocumentId, setSelectedRoutineDocumentId] = React.useState<string | null>(null);
   const [routineSidebarWidth, setRoutineSidebarWidth] = React.useState(250);
   const [isRoutineResizing, setIsRoutineResizing] = React.useState(false);
@@ -509,6 +548,13 @@ export default function TilbakemeldingPage() {
     orderedList: false,
   });
   const [routineSaveStatus, setRoutineSaveStatus] = React.useState<RoutineSaveStatus>("idle");
+  // Rutiner åpnes i lesemodus. «Rediger» slår på skriving, og nye rutiner starter i redigering.
+  const [routineEditing, setRoutineEditing] = React.useState(false);
+  const startEditingRoutineIdRef = React.useRef<string | null>(null);
+  // Søketreff som markeres i teksten etter at man har valgt et treff i søket.
+  const [routineHighlight, setRoutineHighlight] = React.useState<{ docId: string; term: string } | null>(null);
+  const [routineDragId, setRoutineDragId] = React.useState<string | null>(null);
+  const [routineDropTarget, setRoutineDropTarget] = React.useState<{ id: string; zone: RoutineDropZone } | null>(null);
   const [routineDeleteConfirmId, setRoutineDeleteConfirmId] = React.useState<string | null>(null);
   const [routineUndoDelete, setRoutineUndoDelete] = React.useState<{
     documents: RoutineDocument[];
@@ -523,14 +569,20 @@ export default function TilbakemeldingPage() {
   const pendingDeepLinkedRoutineIdRef = React.useRef<string | null>(initialRouteState.routineDocId);
   const activeRoutineDocRef = React.useRef<string | null>(null);
   const routineSelectionRef = React.useRef<Range | null>(null);
-  const routineSyncSignatureRef = React.useRef("");
-  const pendingRoutineSaveRef = React.useRef<{
-    documents: RoutineDocument[];
-    uid: string;
-    actorName: string;
-  } | null>(null);
-  const failedRoutineSaveRef = React.useRef<typeof pendingRoutineSaveRef.current>(null);
+  const routineStoreRef = React.useRef<RoutineStore>(EMPTY_ROUTINE_STORE);
+  const routineSavingRef = React.useRef(false);
+  const routineBootstrappedRef = React.useRef(false);
   const routineSaveTimerRef = React.useRef<number | null>(null);
+  const routineLastArchivedRef = React.useRef<Map<string, number>>(new Map());
+  const routineForceArchiveRef = React.useRef<Set<string>>(new Set());
+  const routineExpandedForRef = React.useRef<string | null>(null);
+  const [routineHistoryId, setRoutineHistoryId] = React.useState<string | null>(null);
+  const [routineVersions, setRoutineVersions] = React.useState<RoutineVersion[] | null>(null);
+  const [routineVersionsError, setRoutineVersionsError] = React.useState(false);
+  const [routineVersionPickId, setRoutineVersionPickId] = React.useState<string | null>(null);
+  const [routinePresence, setRoutinePresence] = React.useState<RoutinePresence[]>([]);
+  const [routinePresenceNow, setRoutinePresenceNow] = React.useState(() => Date.now());
+  const [routineCollapsed, setRoutineCollapsed] = React.useState<Set<string>>(readCollapsedRoutineIds);
 
   const [copyToast, setCopyToast] = React.useState<{
     message: string;
@@ -539,10 +591,6 @@ export default function TilbakemeldingPage() {
   const routineActorName = React.useMemo(
     () => firstName?.trim() || user?.displayName?.trim() || user?.email?.trim() || "Ukjent bruker",
     [firstName, user?.displayName, user?.email]
-  );
-  const sharedRoutineDocRef = React.useMemo(
-    () => doc(db, SHARED_ROUTINES_COLLECTION, SHARED_ROUTINES_DOC_ID),
-    []
   );
   const selectedRoutineDocument = React.useMemo(
     () => routineDocuments.find((docItem) => docItem.id === selectedRoutineDocumentId) ?? null,
@@ -675,7 +723,7 @@ export default function TilbakemeldingPage() {
       missingUids.map(async (uid) => {
         try {
           const snap = await getDoc(doc(db, "users", uid));
-          const data = snap.exists() ? (snap.data() as any) : null;
+          const data = snap.exists() ? (snap.data() as { firstName?: unknown }) : null;
           const firstName = typeof data?.firstName === "string" ? data.firstName.trim() : "";
           if (firstName) return [uid, firstName] as const;
           return [uid, "Ukjent bruker"] as const;
@@ -701,7 +749,7 @@ export default function TilbakemeldingPage() {
 
   const createDefaultRoutineDocument = React.useCallback(
     (): RoutineDocument => ({
-      id: createRoutineDocId(),
+      id: DEFAULT_ROUTINE_ID,
       title: "Fane 1",
       content: "",
       updatedAtMs: Date.now(),
@@ -709,162 +757,144 @@ export default function TilbakemeldingPage() {
       updatedByName: routineActorName,
       parentId: null,
       emoji: null,
+      order: 1000,
     }),
     [routineActorName, user?.uid]
   );
+  const createDefaultRoutineRef = React.useRef(createDefaultRoutineDocument);
+  React.useEffect(() => {
+    createDefaultRoutineRef.current = createDefaultRoutineDocument;
+  }, [createDefaultRoutineDocument]);
 
   React.useEffect(() => {
+    routineStoreRef.current = routineStore;
+  }, [routineStore]);
+
+  // Laster rutinene. Uten innlogging vises ingenting, bortsett fra oppdiktede rutiner i dev.
+  React.useEffect(() => {
     if (!user?.uid) {
-      if (DEV_ADMIN) {
-        // Kun dev: oppdiktede rutiner. Firebase ser deg som utlogget, så ingenting leses
-        // eller skrives (lagringen under krever user.uid). Endringer ligger bare i minnet.
-        const mock = buildMockRoutineDocuments();
-        setRoutineDocuments((prev) => (prev.length > 0 ? prev : mock));
-        setSelectedRoutineDocumentId((current) => {
-          const exists = (id: string | null | undefined) => (id && mock.some((d) => d.id === id) ? id : null);
-          return exists(current) ?? exists(readSavedRoutineSelection()) ?? mock[0].id;
-        });
-        setRoutineLoaded(false);
-        routineSyncSignatureRef.current = "";
-        return;
-      }
-      const first = createDefaultRoutineDocument();
-      setRoutineDocuments([first]);
-      setSelectedRoutineDocumentId(first.id);
       setRoutineLoaded(false);
-      routineSyncSignatureRef.current = "";
+      if (DEV_ADMIN) {
+        // Kun dev: Firebase ser deg som utlogget, så ingenting leses eller skrives.
+        // Endringer ligger bare i minnet.
+        const mock = buildMockRoutineDocuments();
+        setRoutineStore((current) =>
+          current.docs.length > 0 ? current : { docs: mock, baseline: new Map(mock.map((item) => [item.id, item])) }
+        );
+      } else {
+        setRoutineStore(EMPTY_ROUTINE_STORE);
+      }
       return;
     }
 
+    const uid = user.uid;
     setRoutineLoaded(false);
-    const unsubscribe = onSnapshot(
-      sharedRoutineDocRef,
-      (snapshot) => {
-        const data = snapshot.exists() ? (snapshot.data() as any) : null;
-        const sharedUpdatedAtMs = toMillis(data?.updatedAt);
-        const docs = Array.isArray(data?.documents)
-          ? data.documents
-              .map((docItem: unknown): RoutineDocument | null => {
-                if (
-                  !docItem ||
-                  typeof (docItem as any).id !== "string" ||
-                  typeof (docItem as any).title !== "string" ||
-                  typeof (docItem as any).content !== "string"
-                ) {
-                  return null;
-                }
-                return {
-                  id: (docItem as any).id,
-                  title: (docItem as any).title,
-                  content: (docItem as any).content,
-                  updatedAtMs:
-                    typeof (docItem as any).updatedAtMs === "number"
-                      ? (docItem as any).updatedAtMs
-                      : toMillis((docItem as any).updatedAt) || sharedUpdatedAtMs || Date.now(),
-                  updatedByUid:
-                    typeof (docItem as any).updatedByUid === "string"
-                      ? (docItem as any).updatedByUid
-                      : typeof data?.updatedBy === "string"
-                        ? data.updatedBy
-                        : null,
-                  updatedByName:
-                    typeof (docItem as any).updatedByName === "string"
-                      ? (docItem as any).updatedByName
-                      : typeof data?.updatedByName === "string"
-                        ? data.updatedByName
-                        : null,
-                  parentId: typeof (docItem as any).parentId === "string" ? (docItem as any).parentId : null,
-                  emoji: typeof (docItem as any).emoji === "string" ? (docItem as any).emoji : null,
-                };
-              })
-              .filter((docItem: RoutineDocument | null): docItem is RoutineDocument => docItem !== null)
-          : [];
-
-        const normalizedDocs: RoutineDocument[] = docs.length > 0 ? docs : [createDefaultRoutineDocument()];
-        const shouldSeedSharedDoc = !snapshot.exists() || docs.length === 0;
-        // Har brukeren endringer som ikke er lagret ennå, skal de ikke overskrives.
-        if (pendingRoutineSaveRef.current) return;
-
-        routineSyncSignatureRef.current = shouldSeedSharedDoc
-          ? ""
-          : JSON.stringify({ documents: normalizedDocs });
-        setRoutineDocuments(normalizedDocs);
-        // Behold brukerens eget valg; andres valg skal ikke flytte visningen din.
-        setSelectedRoutineDocumentId((current) => {
-          const existing = (id: string | null | undefined) =>
-            id && normalizedDocs.some((docItem: RoutineDocument) => docItem.id === id) ? id : null;
-          return existing(current) ?? existing(readSavedRoutineSelection()) ?? normalizedDocs[0].id;
-        });
-        setRoutineLoaded(true);
+    routineBootstrappedRef.current = false;
+    const unsubscribe = subscribeRoutines(
+      db,
+      (remote, meta) => {
+        setRoutineStore((current) => mergeRemoteRoutines(current, remote, sanitizeRoutineContent));
+        if (remote.length > 0) {
+          setRoutineLoaded(true);
+          return;
+        }
+        // Tom samling bekreftet av serveren: kopier over de gamle rutinene (én gang), ellers start på nytt.
+        if (meta.fromCache || routineBootstrappedRef.current) return;
+        routineBootstrappedRef.current = true;
+        void migrateLegacyRoutines(db, uid, sanitizeRoutineContent)
+          .then((result) => {
+            if (result === "migrated") return; // dokumentene kommer i neste oppdatering
+            setRoutineStore((current) =>
+              current.docs.length > 0 ? current : { ...current, docs: [createDefaultRoutineRef.current()] }
+            );
+            setRoutineLoaded(true);
+          })
+          .catch((err) => {
+            routineBootstrappedRef.current = false;
+            setCopyToast({ message: mapFirebaseError(err, "Kunne ikke laste rutiner."), severity: "error" });
+          });
       },
       (err) => {
         setCopyToast({ message: mapFirebaseError(err, "Kunne ikke laste rutiner."), severity: "error" });
-        setRoutineLoaded(true);
       }
     );
 
     return () => {
       unsubscribe();
     };
-  }, [createDefaultRoutineDocument, sharedRoutineDocRef, user?.uid]);
+  }, [user?.uid]);
+
+  // Velg en rutine når ingenting (eller noe som er borte) er valgt: den du sist hadde, ellers den første.
+  React.useEffect(() => {
+    if (routineDocuments.length === 0) return;
+    if (selectedRoutineDocumentId && routineDocuments.some((item) => item.id === selectedRoutineDocumentId)) return;
+    const saved = readSavedRoutineSelection();
+    const initial = routineDocuments.find((item) => item.id === saved) ?? flattenRoutineTree(routineDocuments)[0].doc;
+    setSelectedRoutineDocumentId(initial.id);
+  }, [routineDocuments, selectedRoutineDocumentId]);
 
   const flushRoutineSave = React.useCallback(() => {
     if (routineSaveTimerRef.current !== null) {
       window.clearTimeout(routineSaveTimerRef.current);
       routineSaveTimerRef.current = null;
     }
-    const pending = pendingRoutineSaveRef.current;
-    if (!pending) return;
-    pendingRoutineSaveRef.current = null;
+    const uid = user?.uid;
+    if (!uid || routineSavingRef.current) return;
+    const { upserts, deletes } = computeRoutineChanges(routineStoreRef.current, sanitizeRoutineContent);
+    if (upserts.length === 0 && deletes.length === 0) return;
+
+    routineSavingRef.current = true;
     setRoutineSaveStatus("saving");
-    void setDoc(
-      sharedRoutineDocRef,
-      {
-        documents: pending.documents,
-        updatedAt: serverTimestamp(),
-        updatedBy: pending.uid,
-        updatedByName: pending.actorName,
-      },
-      { merge: true }
-    )
-      .then(() => {
-        failedRoutineSaveRef.current = null;
-        if (!pendingRoutineSaveRef.current) setRoutineSaveStatus("saved");
+
+    // Før en tekstendring lagres, legges forrige versjon i historikken (høyst hvert 10. minutt per
+    // rutine). Historikk er et sikkerhetsnett: feiler den, skal selve lagringen likevel gå gjennom.
+    const now = Date.now();
+    const baseline = routineStoreRef.current.baseline;
+    const archived = Promise.all(
+      upserts
+        .filter((item) =>
+          shouldArchiveRoutineVersion(
+            baseline.get(item.id),
+            item,
+            routineLastArchivedRef.current.get(item.id),
+            now,
+            sanitizeRoutineContent,
+            routineForceArchiveRef.current.has(item.id)
+          )
+        )
+        .map((item) =>
+          archiveRoutineVersion(db, uid, baseline.get(item.id) as RoutineDocument, sanitizeRoutineContent)
+            .then(() => {
+              routineLastArchivedRef.current.set(item.id, now);
+              routineForceArchiveRef.current.delete(item.id);
+            })
+            .catch(() => undefined)
+        )
+    );
+    void archived
+      .then(() => writeRoutineChanges(db, uid, upserts, deletes, sanitizeRoutineContent))
+      .then((written) => {
+        routineSavingRef.current = false;
+        setRoutineStore((current) => markRoutinesSaved(current, written, deletes));
+        setRoutineSaveStatus("saved");
       })
       .catch((err) => {
-        routineSyncSignatureRef.current = "";
-        failedRoutineSaveRef.current = pending;
+        routineSavingRef.current = false;
         setRoutineSaveStatus("error");
         setCopyToast({ message: mapFirebaseError(err, "Kunne ikke lagre rutiner."), severity: "error" });
       });
-  }, [sharedRoutineDocRef]);
+  }, [user?.uid]);
 
-  const retryRoutineSave = React.useCallback(() => {
-    const failed = failedRoutineSaveRef.current;
-    if (!failed) return;
-    pendingRoutineSaveRef.current = failed;
-    flushRoutineSave();
-  }, [flushRoutineSave]);
-
+  // Lagring etter en kort pause. Endringer mens en lagring pågår fanges opp når den er ferdig,
+  // fordi baseline da oppdateres og forskjellen regnes ut på nytt.
   React.useEffect(() => {
-    if (!user?.uid || !routineLoaded || routineDocuments.length === 0) return;
-    const payload = {
-      // Rens innholdet før lagring: behold farge/font, fjern font-size/span-søppel
-      // fra innliming. Deterministisk, så signaturen under er fortsatt stabil.
-      documents: routineDocuments.map((docItem) => ({
-        ...docItem,
-        content: sanitizeRichHtml(docItem.content, ROUTINE_ALLOWED_STYLE_PROPS),
-      })),
-    };
-    const signature = JSON.stringify(payload);
-    if (signature === routineSyncSignatureRef.current) return;
-
-    routineSyncSignatureRef.current = signature;
-    pendingRoutineSaveRef.current = { documents: payload.documents, uid: user.uid, actorName: routineActorName };
-    setRoutineSaveStatus("pending");
+    if (!user?.uid || !routineLoaded) return;
+    const { upserts, deletes } = computeRoutineChanges(routineStore, sanitizeRoutineContent);
+    if (upserts.length === 0 && deletes.length === 0) return;
+    setRoutineSaveStatus((status) => (status === "saving" ? status : "pending"));
     if (routineSaveTimerRef.current !== null) window.clearTimeout(routineSaveTimerRef.current);
     routineSaveTimerRef.current = window.setTimeout(flushRoutineSave, ROUTINE_SAVE_DELAY_MS);
-  }, [flushRoutineSave, routineActorName, routineDocuments, routineLoaded, user?.uid]);
+  }, [flushRoutineSave, routineLoaded, routineStore, user?.uid]);
 
   // Lagre det som venter når brukeren forlater siden eller bytter fane.
   React.useEffect(() => {
@@ -874,6 +904,89 @@ export default function TilbakemeldingPage() {
       flushRoutineSave();
     };
   }, [flushRoutineSave]);
+
+  // Versjonshistorikk: hent versjonene når dialogen åpnes.
+  React.useEffect(() => {
+    if (!routineHistoryId) {
+      setRoutineVersions(null);
+      setRoutineVersionsError(false);
+      setRoutineVersionPickId(null);
+      return undefined;
+    }
+    let cancelled = false;
+    setRoutineVersions(null);
+    setRoutineVersionsError(false);
+    const load = DEV_ADMIN
+      ? Promise.resolve(buildMockRoutineVersions(routineHistoryId, Date.now()))
+      : listRoutineVersions(db, routineHistoryId);
+    load
+      .then((list) => {
+        if (cancelled) return;
+        setRoutineVersions(list);
+        setRoutineVersionPickId(list[0]?.id ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setRoutineVersionsError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routineHistoryId]);
+
+  // Hvem redigerer den valgte rutinen nå? Lytter på «jeg redigerer»-signalene til andre.
+  React.useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || !selectedRoutineDocumentId) {
+      setRoutinePresence([]);
+      return undefined;
+    }
+    return subscribeRoutinePresence(
+      db,
+      selectedRoutineDocumentId,
+      (entries) => {
+        setRoutinePresenceNow(Date.now());
+        setRoutinePresence(entries);
+      },
+      () => setRoutinePresence([])
+    );
+  }, [selectedRoutineDocumentId, user?.uid]);
+
+  // Mens du redigerer, fornyes et lite signal så andre ser det. Det fjernes når du er ferdig.
+  React.useEffect(() => {
+    const uid = user?.uid;
+    if (!routineEditing || !uid || !selectedRoutineDocumentId) return undefined;
+    const routineId = selectedRoutineDocumentId;
+    const touch = () => {
+      void touchRoutinePresence(db, routineId, uid, routineActorName).catch(() => undefined);
+    };
+    const leave = () => {
+      void clearRoutinePresence(db, routineId, uid).catch(() => undefined);
+    };
+    touch();
+    const timer = window.setInterval(touch, ROUTINE_PRESENCE_HEARTBEAT_MS);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [routineActorName, routineEditing, selectedRoutineDocumentId, user?.uid]);
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setRoutinePresenceNow(Date.now()), 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const routineOtherEditors = React.useMemo(() => {
+    if (DEV_ADMIN && !user?.uid) {
+      const title = selectedRoutineDocumentId ? routineDocumentsById.get(selectedRoutineDocumentId)?.title : undefined;
+      return title === DEV_MOCK_PRESENCE_TITLE ? ["Ingrid (eksempel)"] : [];
+    }
+    const names = routinePresence
+      .filter((entry) => entry.uid !== user?.uid && routinePresenceNow - entry.atMs < ROUTINE_PRESENCE_FRESH_MS)
+      .map((entry) => entry.name.trim() || "Ukjent bruker");
+    return Array.from(new Set(names));
+  }, [routineDocumentsById, routinePresence, routinePresenceNow, selectedRoutineDocumentId, user?.uid]);
 
   React.useEffect(() => {
     if (!routineLoaded || !selectedRoutineDocumentId) return;
@@ -923,22 +1036,23 @@ export default function TilbakemeldingPage() {
     // Id lages utenfor oppdateringsfunksjonen: React kan kjøre den to ganger i dev,
     // og da ville valgt fane fått en annen id enn den nye fanen.
     const newId = createRoutineDocId();
+    startEditingRoutineIdRef.current = newId;
     setSelectedRoutineDocumentId(newId);
     setRoutineDocuments((prev) => {
-      const nextCount = prev.length + 1;
       const created: RoutineDocument = {
         id: newId,
-        title: `Fane ${nextCount}`,
+        title: "Fane " + (prev.length + 1),
         content: "",
         updatedAtMs: Date.now(),
         updatedByUid: user?.uid ?? null,
         updatedByName: routineActorName,
         parentId: null,
         emoji: null,
+        order: nextRoutineOrder(prev, null),
       };
       return [...prev, created];
     });
-  }, [routineActorName, user?.uid]);
+  }, [routineActorName, setRoutineDocuments, user?.uid]);
 
   const closeRoutineDocMenu = React.useCallback(() => {
     setRoutineDocMenuAnchorEl(null);
@@ -963,36 +1077,29 @@ export default function TilbakemeldingPage() {
   const handleAddRoutineSubtab = React.useCallback(() => {
     if (!routineDocMenuTarget) return;
     const parent = routineDocMenuTarget;
-    setRoutineDocuments((prev) => {
-      const byId = new Map(prev.map((item) => [item.id, item]));
-      const sourceIndex = prev.findIndex((item) => item.id === parent.id);
-      const created: RoutineDocument = {
-        id: createRoutineDocId(),
-        title: `${parent.title} - underfane`,
+    closeRoutineDocMenu();
+    if (getRoutineDepth(parent, routineDocumentsById) + 2 > MAX_ROUTINE_DEPTH) {
+      setCopyToast({ message: ROUTINE_MAX_NEW_DEPTH_MESSAGE, severity: "info" });
+      return;
+    }
+    const newId = createRoutineDocId();
+    startEditingRoutineIdRef.current = newId;
+    setSelectedRoutineDocumentId(newId);
+    setRoutineDocuments((prev) => [
+      ...prev,
+      {
+        id: newId,
+        title: parent.title + " - underfane",
         content: "",
         updatedAtMs: Date.now(),
         updatedByUid: user?.uid ?? null,
         updatedByName: routineActorName,
         parentId: parent.id,
         emoji: null,
-      };
-
-      let insertIndex = sourceIndex + 1;
-      for (let i = sourceIndex + 1; i < prev.length; i += 1) {
-        if (isRoutineDescendant(prev[i], parent.id, byId)) {
-          insertIndex = i + 1;
-        } else {
-          break;
-        }
-      }
-
-      const next = [...prev];
-      next.splice(insertIndex, 0, created);
-      setSelectedRoutineDocumentId(created.id);
-      return next;
-    });
-    closeRoutineDocMenu();
-  }, [closeRoutineDocMenu, routineActorName, routineDocMenuTarget, user?.uid]);
+        order: nextRoutineOrder(prev, parent.id),
+      },
+    ]);
+  }, [closeRoutineDocMenu, routineActorName, routineDocMenuTarget, routineDocumentsById, setRoutineDocuments, user?.uid]);
 
   const commitRoutineDocRename = React.useCallback(() => {
     if (!editingRoutineDocId) return;
@@ -1015,7 +1122,7 @@ export default function TilbakemeldingPage() {
     }
     setEditingRoutineDocId(null);
     setEditingRoutineDocTitle("");
-  }, [editingRoutineDocId, editingRoutineDocTitle, routineActorName, user?.uid]);
+  }, [editingRoutineDocId, editingRoutineDocTitle, routineActorName, setRoutineDocuments, user?.uid]);
 
   const cancelRoutineDocRename = React.useCallback(() => {
     setEditingRoutineDocId(null);
@@ -1056,7 +1163,7 @@ export default function TilbakemeldingPage() {
       );
       closeRoutineEmojiPicker();
     },
-    [closeRoutineEmojiPicker, routineActorName, routineEmojiPickerTargetId, user?.uid]
+    [closeRoutineEmojiPicker, routineActorName, routineEmojiPickerTargetId, setRoutineDocuments, user?.uid]
   );
 
   const handleSetRoutineDocEmoji = React.useCallback(() => {
@@ -1086,8 +1193,10 @@ export default function TilbakemeldingPage() {
   const handleSelectRoutineSearchOption = React.useCallback((option: RoutineSearchOption | null) => {
     if (!option) return;
     setSelectedRoutineDocumentId(option.docId);
+    // Marker søketeksten i rutinen som åpnes.
+    setRoutineHighlight({ docId: option.docId, term: routineSearchQuery.trim() });
     setRoutineSearchQuery("");
-  }, []);
+  }, [routineSearchQuery]);
 
   // «Slett» i menyen åpner først en bekreftelse; selve slettingen kan angres.
   const handleDeleteRoutineDoc = React.useCallback(() => {
@@ -1095,6 +1204,41 @@ export default function TilbakemeldingPage() {
     setRoutineDeleteConfirmId(routineDocMenuTarget.id);
     closeRoutineDocMenu();
   }, [closeRoutineDocMenu, routineDocMenuTarget]);
+
+  const handleOpenRoutineHistory = React.useCallback(() => {
+    if (!routineDocMenuTarget) return;
+    flushRoutineSave();
+    setRoutineHistoryId(routineDocMenuTarget.id);
+    closeRoutineDocMenu();
+  }, [closeRoutineDocMenu, flushRoutineSave, routineDocMenuTarget]);
+
+  const routineHistoryTarget = routineHistoryId ? routineDocumentsById.get(routineHistoryId) ?? null : null;
+  const routineVersionPick = routineVersions?.find((version) => version.id === routineVersionPickId) ?? null;
+
+  // Gjenoppretter teksten fra en eldre versjon. Dagens tekst legges i historikken først (tvunget),
+  // så gjenopprettingen selv kan angres.
+  const handleRestoreRoutineVersion = React.useCallback(() => {
+    const version = routineVersionPick;
+    const targetId = routineHistoryId;
+    if (!version || !targetId) return;
+    routineForceArchiveRef.current.add(targetId);
+    setRoutineDocuments(
+      routineDocuments.map((docItem) =>
+        docItem.id === targetId
+          ? {
+              ...docItem,
+              content: sanitizeRoutineContent(version.content),
+              updatedAtMs: Date.now(),
+              updatedByUid: user?.uid ?? null,
+              updatedByName: routineActorName,
+            }
+          : docItem
+      )
+    );
+    setRoutineHistoryId(null);
+    setSelectedRoutineDocumentId(targetId);
+    setCopyToast({ message: "Versjonen er gjenopprettet", severity: "success" });
+  }, [routineActorName, routineDocuments, routineHistoryId, routineVersionPick, setRoutineDocuments, user?.uid]);
 
   const routineDeleteTarget = routineDeleteConfirmId ? routineDocumentsById.get(routineDeleteConfirmId) ?? null : null;
   const routineDeleteSubpageCount = React.useMemo(() => {
@@ -1126,6 +1270,7 @@ export default function TilbakemeldingPage() {
         updatedByName: routineActorName,
         parentId: null,
         emoji: null,
+        order: 1000,
       };
       next = [fallback];
       nextSelectedId = fallback.id;
@@ -1146,6 +1291,7 @@ export default function TilbakemeldingPage() {
     routineDocuments,
     routineDocumentsById,
     selectedRoutineDocumentId,
+    setRoutineDocuments,
     user?.uid,
   ]);
 
@@ -1154,7 +1300,7 @@ export default function TilbakemeldingPage() {
     setRoutineDocuments(routineUndoDelete.documents);
     setSelectedRoutineDocumentId(routineUndoDelete.selectedId ?? routineUndoDelete.documents[0]?.id ?? null);
     setRoutineUndoDelete(null);
-  }, [routineUndoDelete]);
+  }, [routineUndoDelete, setRoutineDocuments]);
 
   const handleCopyRoutineDocLink = React.useCallback(async () => {
     if (!routineDocMenuTarget) return;
@@ -1184,6 +1330,146 @@ export default function TilbakemeldingPage() {
     }
   }, [closeRoutineDocMenu, routineDocMenuTarget]);
 
+  // Visningsrekkefølge: toppnivå etter rekkefølge, med undersidene rett etter hver.
+  const routineTreeRows = React.useMemo(() => flattenRoutineTree(routineDocuments), [routineDocuments]);
+  const routineVisibleRows = React.useMemo(
+    () => visibleRoutineRows(routineTreeRows, routineCollapsed, routineDocumentsById),
+    [routineCollapsed, routineDocumentsById, routineTreeRows]
+  );
+  const routineChildCountById = React.useMemo(() => routineChildCounts(routineDocuments), [routineDocuments]);
+
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(ROUTINE_COLLAPSED_STORAGE_KEY, JSON.stringify(Array.from(routineCollapsed)));
+    } catch {
+      // Lokal lagring kan være blokkert; listen er da bare åpen/lukket midlertidig.
+    }
+  }, [routineCollapsed]);
+
+  // Når valgt rutine skifter (søk, lenke, ny underside), åpnes foreldrene så den vises i listen.
+  // Gjelder bare ved skifte: ellers ville det å lukke en forelder åpnet den igjen med en gang.
+  React.useEffect(() => {
+    if (!selectedRoutineDocumentId || routineExpandedForRef.current === selectedRoutineDocumentId) return;
+    const selected = routineDocumentsById.get(selectedRoutineDocumentId);
+    if (!selected) return;
+    routineExpandedForRef.current = selectedRoutineDocumentId;
+    const hidden = routineAncestorIds(selected, routineDocumentsById).filter((id) => routineCollapsed.has(id));
+    if (hidden.length === 0) return;
+    setRoutineCollapsed((current) => {
+      const next = new Set(current);
+      hidden.forEach((id) => next.delete(id));
+      return next;
+    });
+  }, [routineCollapsed, routineDocumentsById, selectedRoutineDocumentId]);
+
+  const handleToggleRoutineCollapsed = React.useCallback(
+    (id: string) => {
+      const collapsing = !routineCollapsed.has(id);
+      setRoutineCollapsed((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      // Lukker du en rutine som den valgte ligger under, flyttes valget til den du lukket.
+      if (collapsing && selectedRoutineDocument && routineAncestorIds(selectedRoutineDocument, routineDocumentsById).includes(id)) {
+        setSelectedRoutineDocumentId(id);
+      }
+    },
+    [routineCollapsed, routineDocumentsById, selectedRoutineDocument]
+  );
+
+  const routineHeadings = React.useMemo(
+    () => (selectedRoutineDocument ? extractRoutineHeadings(selectedRoutineDocument.content) : []),
+    [selectedRoutineDocument]
+  );
+
+  const handleScrollToRoutineHeading = React.useCallback((index: number) => {
+    const heading = routineEditorRef.current?.querySelectorAll("h1, h2")[index];
+    heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  // Menyvalg for flytting av rutinen det er åpnet meny for.
+  const routineMenuMoveState = React.useMemo(() => {
+    if (!routineDocMenuTarget) return { canUp: false, canDown: false, canTop: false };
+    const siblings = routineSiblings(routineDocuments, routineDocMenuTarget.parentId ?? null);
+    const index = siblings.findIndex((item) => item.id === routineDocMenuTarget.id);
+    return {
+      canUp: index > 0,
+      canDown: index >= 0 && index < siblings.length - 1,
+      canTop: Boolean(routineDocMenuTarget.parentId),
+    };
+  }, [routineDocMenuTarget, routineDocuments]);
+
+  const handleMoveRoutineStep = React.useCallback(
+    (direction: "up" | "down") => {
+      if (!routineDocMenuTarget) return;
+      const id = routineDocMenuTarget.id;
+      closeRoutineDocMenu();
+      setRoutineDocuments((prev) => moveRoutineStep(prev, id, direction));
+    },
+    [closeRoutineDocMenu, routineDocMenuTarget, setRoutineDocuments]
+  );
+
+  const handleMoveRoutineToTop = React.useCallback(() => {
+    if (!routineDocMenuTarget) return;
+    const id = routineDocMenuTarget.id;
+    closeRoutineDocMenu();
+    setRoutineDocuments((prev) => moveRoutine(prev, id, null, null));
+  }, [closeRoutineDocMenu, routineDocMenuTarget, setRoutineDocuments]);
+
+  // Dra og slipp i listen: øverste fjerdedel = foran, nederste = bak, midten = som underside.
+  const getRoutineDropZone = (event: React.DragEvent<HTMLElement>): RoutineDropZone => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const y = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+    return y < 0.28 ? "before" : y > 0.72 ? "after" : "inside";
+  };
+
+  const routineDropParentId = (targetId: string, zone: RoutineDropZone): string | null =>
+    zone === "inside" ? targetId : routineDocumentsById.get(targetId)?.parentId ?? null;
+
+  const handleRoutineDragOver = (event: React.DragEvent<HTMLElement>, targetId: string) => {
+    if (!routineDragId || routineDragId === targetId) return;
+    const zone = getRoutineDropZone(event);
+    if (!canMoveRoutine(routineDocuments, routineDragId, routineDropParentId(targetId, zone))) {
+      setRoutineDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setRoutineDropTarget((current) =>
+      current && current.id === targetId && current.zone === zone ? current : { id: targetId, zone }
+    );
+  };
+
+  const handleRoutineDrop = (event: React.DragEvent<HTMLElement>, targetId: string) => {
+    event.preventDefault();
+    const dragId = routineDragId;
+    const zone = getRoutineDropZone(event);
+    setRoutineDragId(null);
+    setRoutineDropTarget(null);
+    if (!dragId || dragId === targetId) return;
+    setRoutineDocuments((prev) => {
+      const target = prev.find((item) => item.id === targetId);
+      if (!target) return prev;
+      if (zone === "inside") return moveRoutine(prev, dragId, targetId, null);
+      const parentId = target.parentId ?? null;
+      if (zone === "before") return moveRoutine(prev, dragId, parentId, targetId);
+      const siblings = routineSiblings(prev, parentId, dragId);
+      const after = siblings[siblings.findIndex((item) => item.id === targetId) + 1];
+      return moveRoutine(prev, dragId, parentId, after ? after.id : null);
+    });
+  };
+
+  // Valg av rutine: nye rutiner åpnes i redigering, alle andre i lesemodus.
+  React.useEffect(() => {
+    setRoutineEditing(
+      startEditingRoutineIdRef.current !== null && startEditingRoutineIdRef.current === selectedRoutineDocumentId
+    );
+    startEditingRoutineIdRef.current = null;
+    setRoutineHighlight((current) => (current && current.docId === selectedRoutineDocumentId ? current : null));
+  }, [selectedRoutineDocumentId]);
+
   const handleRoutineContentChange = React.useCallback((value: string) => {
     if (!selectedRoutineDocumentId) return;
     const now = Date.now();
@@ -1202,7 +1488,7 @@ export default function TilbakemeldingPage() {
           : docItem
       )
     );
-  }, [routineActorName, selectedRoutineDocumentId, user?.uid]);
+  }, [routineActorName, selectedRoutineDocumentId, setRoutineDocuments, user?.uid]);
 
   const isNodeInsideRoutineEditor = React.useCallback((node: Node | null) => {
     const editor = routineEditorRef.current;
@@ -1451,6 +1737,7 @@ export default function TilbakemeldingPage() {
   ]);
 
   const handleRoutineEditorClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    setRoutineHighlight(null);
     const target = event.target as HTMLElement | null;
     const link = target?.closest("a[href]") as HTMLAnchorElement | null;
     if (!link) return;
@@ -1502,20 +1789,65 @@ export default function TilbakemeldingPage() {
       }
     }
 
-    const firstRun = activeRoutineDocRef.current === null;
     if (changedDoc) {
       activeRoutineDocRef.current = selectedRoutineDocument.id;
     }
-
-    // Fokus flyttes bare til editoren når en annen rutine åpnes. Oppdateringer fra
-    // andre brukere skal ikke stjele fokus fra søk, navnebytte eller lenkefelt.
-    if (changedDoc) {
-      const active = document.activeElement;
-      const typingElsewhere =
-        active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
-      if (!(firstRun && typingElsewhere)) editor.focus();
-    }
   }, [selectedRoutineDocument]);
+
+  // Fokus går til editoren bare når redigering slås på. Oppdateringer fra andre brukere skal
+  // ikke stjele fokus fra søk, navnebytte eller lenkefelt.
+  React.useEffect(() => {
+    if (!routineEditing) return;
+    const editor = routineEditorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    setRoutineHighlight(null);
+  }, [routineEditing, selectedRoutineDocumentId]);
+
+  // Markerer søketreff i teksten (CSS Custom Highlight API; ingen markering i eldre nettlesere).
+  React.useEffect(() => {
+    const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+    if (!registry || typeof Highlight === "undefined") return;
+    registry.delete(ROUTINE_HIGHLIGHT_NAME);
+    const term =
+      routineHighlight && routineHighlight.docId === selectedRoutineDocumentId
+        ? routineHighlight.term.trim().toLocaleLowerCase("nb-NO")
+        : "";
+    if (term.length < 2) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      const editor = routineEditorRef.current;
+      if (!editor) return;
+      const ranges: Range[] = [];
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node && ranges.length < 200; node = walker.nextNode()) {
+        const text = node.nodeValue ?? "";
+        const lower = text.toLocaleLowerCase("nb-NO");
+        if (lower.length !== text.length) continue;
+        for (let at = lower.indexOf(term); at !== -1; at = lower.indexOf(term, at + term.length)) {
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + term.length);
+          ranges.push(range);
+        }
+      }
+      if (ranges.length === 0) return;
+      registry.set(ROUTINE_HIGHLIGHT_NAME, new Highlight(...ranges));
+      ranges[0].startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      registry.delete(ROUTINE_HIGHLIGHT_NAME);
+    };
+  }, [routineHighlight, selectedRoutineDocumentId]);
 
   React.useEffect(() => {
     const onSelectionChange = () => {
@@ -1723,16 +2055,33 @@ export default function TilbakemeldingPage() {
               </Box>
 
               <Box sx={{ p: 0.5, overflow: "auto", minHeight: 0 }}>
-                {routineDocuments.map((docItem) => {
+                {routineVisibleRows.map(({ doc: docItem, depth }) => {
                   const isActive = docItem.id === selectedRoutineDocumentId;
                   const isRenaming = editingRoutineDocId === docItem.id;
-                  const depth = getRoutineDepth(docItem, routineDocumentsById);
+                  const dropZone = routineDropTarget?.id === docItem.id ? routineDropTarget.zone : null;
+                  const childCount = routineChildCountById.get(docItem.id) ?? 0;
+                  const isCollapsed = routineCollapsed.has(docItem.id);
                   return (
                     <Box
                       key={docItem.id}
                       component="div"
                       role="button"
                       tabIndex={0}
+                      draggable={!isRenaming}
+                      onDragStart={(event: React.DragEvent<HTMLDivElement>) => {
+                        event.dataTransfer.setData("text/plain", docItem.id);
+                        event.dataTransfer.effectAllowed = "move";
+                        setRoutineDragId(docItem.id);
+                      }}
+                      onDragOver={(event: React.DragEvent<HTMLDivElement>) => handleRoutineDragOver(event, docItem.id)}
+                      onDragLeave={() =>
+                        setRoutineDropTarget((current) => (current && current.id === docItem.id ? null : current))
+                      }
+                      onDrop={(event: React.DragEvent<HTMLDivElement>) => handleRoutineDrop(event, docItem.id)}
+                      onDragEnd={() => {
+                        setRoutineDragId(null);
+                        setRoutineDropTarget(null);
+                      }}
                       onClick={() => setSelectedRoutineDocumentId(docItem.id)}
                       onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -1753,27 +2102,66 @@ export default function TilbakemeldingPage() {
                         border: "1px solid",
                         borderColor: isRenaming
                           ? "rgba(219,39,119,0.55)"
-                          : isActive
-                            ? "rgba(236,72,153,0.35)"
-                            : "transparent",
-                        bgcolor: isRenaming
-                          ? "rgba(252,241,247,1)"
-                          : isActive
-                            ? "rgba(252,241,247,0.95)"
-                            : "transparent",
-                        boxShadow: isRenaming ? "0 0 0 1px rgba(236,72,153,0.22) inset" : "none",
-                        color: isActive || isRenaming ? "#9D174D" : "text.primary",
+                          : dropZone === "inside"
+                            ? "#ec4899"
+                            : isActive
+                              ? "rgba(236,72,153,0.35)"
+                              : "transparent",
+                        // Valgt rad: dempet rosa tone i mørk modus, lys rosa i lys modus.
+                        bgcolor: (theme) =>
+                          dropZone === "inside"
+                            ? "rgba(236,72,153,0.14)"
+                            : isRenaming || isActive
+                              ? theme.palette.mode === "dark"
+                                ? "rgba(236,72,153,0.16)"
+                                : "rgba(252,241,247,0.95)"
+                              : "transparent",
+                        boxShadow:
+                          dropZone === "before"
+                            ? "0 -2px 0 0 #ec4899"
+                            : dropZone === "after"
+                              ? "0 2px 0 0 #ec4899"
+                              : isRenaming
+                                ? "0 0 0 1px rgba(236,72,153,0.22) inset"
+                                : "none",
+                        opacity: routineDragId === docItem.id ? 0.45 : 1,
+                        color: (theme) =>
+                          isActive || isRenaming
+                            ? theme.palette.mode === "dark"
+                              ? "#F9A8D4"
+                              : "#9D174D"
+                            : theme.palette.text.primary,
                         cursor: "pointer",
                         textAlign: "left",
                         "&:hover": {
-                          bgcolor: isRenaming
-                            ? "rgba(252,236,245,1)"
-                            : isActive
-                              ? "rgba(252,236,245,1)"
-                              : "action.hover",
+                          bgcolor: (theme) =>
+                            isActive || isRenaming
+                              ? theme.palette.mode === "dark"
+                                ? "rgba(236,72,153,0.22)"
+                                : "rgba(252,236,245,1)"
+                              : theme.palette.action.hover,
                         },
                       }}
                     >
+                      {showRoutineLabels &&
+                        (childCount > 0 ? (
+                          <IconButton
+                            size="small"
+                            aria-label={`${isCollapsed ? "Vis" : "Skjul"} undersider til ${docItem.title || "rutinen"}`}
+                            aria-expanded={!isCollapsed}
+                            draggable={false}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleToggleRoutineCollapsed(docItem.id);
+                            }}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            sx={{ width: 18, height: 18, p: 0, ml: -0.4, color: "inherit", opacity: 0.8, flexShrink: 0 }}
+                          >
+                            {isCollapsed ? <ChevronRightIcon sx={{ fontSize: 18 }} /> : <ExpandMoreIcon sx={{ fontSize: 18 }} />}
+                          </IconButton>
+                        ) : (
+                          <Box sx={{ width: 18, ml: -0.4, flexShrink: 0 }} />
+                        ))}
                       {docItem.emoji ? (
                         <Typography sx={{ fontSize: 15, lineHeight: 1, flexShrink: 0 }}>{docItem.emoji}</Typography>
                       ) : (
@@ -1838,7 +2226,12 @@ export default function TilbakemeldingPage() {
                             sx={{
                               width: 24,
                               height: 24,
-                              color: isActive || isRenaming ? "#9D174D" : "text.secondary",
+                              color: (theme) =>
+                                isActive || isRenaming
+                                  ? theme.palette.mode === "dark"
+                                    ? "#F9A8D4"
+                                    : "#9D174D"
+                                  : theme.palette.text.secondary,
                               "&:hover": {
                                 bgcolor: (theme) =>
                                   theme.palette.mode === "dark"
@@ -1877,6 +2270,40 @@ export default function TilbakemeldingPage() {
                     <AddIcon fontSize="small" />
                   </ListItemIcon>
                   <ListItemText primary="Legg til en underfane" primaryTypographyProps={{ fontSize: "0.82rem" }} />
+                </MenuItem>
+                <MenuItem
+                  onClick={() => handleMoveRoutineStep("up")}
+                  disabled={!routineMenuMoveState.canUp}
+                  sx={{ minHeight: 34, py: 0.35, px: 1.1 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 28 }}>
+                    <KeyboardArrowUpIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Flytt opp" primaryTypographyProps={{ fontSize: "0.82rem" }} />
+                </MenuItem>
+                <MenuItem
+                  onClick={() => handleMoveRoutineStep("down")}
+                  disabled={!routineMenuMoveState.canDown}
+                  sx={{ minHeight: 34, py: 0.35, px: 1.1 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 28 }}>
+                    <KeyboardArrowDownIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Flytt ned" primaryTypographyProps={{ fontSize: "0.82rem" }} />
+                </MenuItem>
+                {routineMenuMoveState.canTop && (
+                  <MenuItem onClick={handleMoveRoutineToTop} sx={{ minHeight: 34, py: 0.35, px: 1.1 }}>
+                    <ListItemIcon sx={{ minWidth: 28 }}>
+                      <FormatIndentDecreaseIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText primary="Flytt til toppnivå" primaryTypographyProps={{ fontSize: "0.82rem" }} />
+                  </MenuItem>
+                )}
+                <MenuItem onClick={handleOpenRoutineHistory} sx={{ minHeight: 34, py: 0.35, px: 1.1 }}>
+                  <ListItemIcon sx={{ minWidth: 28 }}>
+                    <HistoryIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Versjonshistorikk" primaryTypographyProps={{ fontSize: "0.82rem" }} />
                 </MenuItem>
                 <MenuItem onClick={handleDeleteRoutineDoc} sx={{ minHeight: 34, py: 0.35, px: 1.1 }}>
                   <ListItemIcon sx={{ minWidth: 28 }}>
@@ -2068,6 +2495,75 @@ export default function TilbakemeldingPage() {
             >
               {selectedRoutineDocument ? (
                 <>
+                  {routineOtherEditors.length > 0 && (
+                    <Alert
+                      severity="info"
+                      icon={<EditOutlinedIcon fontSize="inherit" />}
+                      role="status"
+                      sx={{ borderRadius: 0, py: 0.1, fontSize: "0.82rem", alignItems: "center" }}
+                    >
+                      {routineOtherEditors.length <= 2
+                        ? routineOtherEditors.join(" og ")
+                        : `${routineOtherEditors[0]} og ${routineOtherEditors.length - 1} andre`}{" "}
+                      redigerer denne rutinen nå. Lagrer dere begge, er det den siste lagringen som gjelder.
+                    </Alert>
+                  )}
+                  {!routineEditing && (
+                    <Box
+                      sx={{
+                        px: 2,
+                        py: 0.8,
+                        minHeight: 52,
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        bgcolor: (theme) =>
+                          theme.palette.mode === "dark" ? "rgba(24, 33, 46, 0.9)" : "rgba(248,250,252,0.95)",
+                      }}
+                    >
+                      {selectedRoutineDocument.emoji && (
+                        <Typography sx={{ fontSize: 18, lineHeight: 1 }}>{selectedRoutineDocument.emoji}</Typography>
+                      )}
+                      <Typography
+                        component="h2"
+                        sx={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontWeight: 700,
+                          fontSize: "1rem",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {selectedRoutineDocument.title || "Uten tittel"}
+                      </Typography>
+                      <IconButton
+                        size="small"
+                        aria-label="Versjonshistorikk"
+                        title="Versjonshistorikk"
+                        onClick={() => {
+                          flushRoutineSave();
+                          setRoutineHistoryId(selectedRoutineDocument.id);
+                        }}
+                        sx={{ color: "text.secondary" }}
+                      >
+                        <HistoryIcon fontSize="small" />
+                      </IconButton>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<EditOutlinedIcon sx={{ fontSize: 18 }} />}
+                        onClick={() => setRoutineEditing(true)}
+                        sx={{ textTransform: "none", fontWeight: 700, borderRadius: 1.25, height: 36 }}
+                      >
+                        Rediger
+                      </Button>
+                    </Box>
+                  )}
+                  {routineEditing && (
                   <Box
                     sx={{
                       px: 1,
@@ -2405,7 +2901,65 @@ export default function TilbakemeldingPage() {
                       </Popover>
                     </Box>
 
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<CheckIcon sx={{ fontSize: 18 }} />}
+                      onClick={() => {
+                        setRoutineEditing(false);
+                        flushRoutineSave();
+                      }}
+                      sx={{ ml: "auto", textTransform: "none", fontWeight: 700, borderRadius: 1.25, height: 36 }}
+                    >
+                      Ferdig
+                    </Button>
                   </Box>
+                  )}
+                  {routineHeadings.length >= 3 && (
+                    <Box
+                      component="nav"
+                      aria-label="Innhold i rutinen"
+                      sx={{
+                        px: 2,
+                        py: 0.6,
+                        borderBottom: "1px solid",
+                        borderColor: "divider",
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 0.5,
+                        rowGap: 0.25,
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 700, mr: 0.5 }}>
+                        Innhold
+                      </Typography>
+                      {routineHeadings.map((heading) => (
+                        <Button
+                          key={heading.index}
+                          size="small"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => handleScrollToRoutineHeading(heading.index)}
+                          sx={{
+                            minWidth: 0,
+                            px: 0.9,
+                            py: 0.15,
+                            textTransform: "none",
+                            fontSize: "0.78rem",
+                            fontWeight: heading.level === 1 ? 700 : 500,
+                            color: "text.secondary",
+                            maxWidth: 220,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                            display: "inline-block",
+                          }}
+                        >
+                          {heading.text}
+                        </Button>
+                      ))}
+                    </Box>
+                  )}
                   <Box sx={{ p: 0, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                     <Box sx={{ flex: 1, minHeight: 0, position: "relative" }}>
                       {routineEditorEmpty && (
@@ -2422,14 +2976,15 @@ export default function TilbakemeldingPage() {
                             userSelect: "none",
                           }}
                         >
-                          Skriv rutinen her …
+                          {routineEditing ? "Skriv rutinen her …" : "Ingen innhold ennå. Trykk «Rediger» for å skrive."}
                         </Typography>
                       )}
                       <Box
                         key={selectedRoutineDocument.id}
                         ref={routineEditorRef}
-                        contentEditable
+                        contentEditable={routineEditing}
                         suppressContentEditableWarning
+                        spellCheck={routineEditing}
                         onInput={handleRoutineEditorInput}
                         onPaste={(e) => {
                           e.preventDefault();
@@ -2456,7 +3011,10 @@ export default function TilbakemeldingPage() {
                           height: "100%",
                           overflow: "auto",
                           p: "30px 34px",
+                          // Linjene holdes på en lesbar bredde på store skjermer.
+                          pr: "max(34px, calc(100% - 954px))",
                           color: "text.primary",
+                          cursor: routineEditing ? "text" : "default",
                           lineHeight: 1.7,
                           whiteSpace: "pre-wrap",
                           wordBreak: "break-word",
@@ -2474,6 +3032,11 @@ export default function TilbakemeldingPage() {
                             lineHeight: 1.28,
                             fontWeight: 700,
                           },
+                          "&::highlight(rutine-sok)": {
+                            backgroundColor: "rgba(250, 204, 21, 0.85)",
+                            color: "#111827",
+                          },
+                          "& h1, & h2": { scrollMarginTop: "12px" },
                           "& ul, & ol": { m: 0, mb: 1.35, pl: 3.5 },
                           "& li": { mb: 0.4, pl: 0.4 },
                           "& a": {
@@ -2514,7 +3077,7 @@ export default function TilbakemeldingPage() {
                         {routineSaveStatus === "error" && (
                           <Button
                             size="small"
-                            onClick={retryRoutineSave}
+                            onClick={flushRoutineSave}
                             sx={{ minWidth: 0, p: 0, fontSize: "inherit", textTransform: "none", verticalAlign: "baseline" }}
                           >
                             Prøv igjen
@@ -2541,6 +3104,80 @@ export default function TilbakemeldingPage() {
           </Box>
         </Paper>
       )}
+      <Dialog
+        open={Boolean(routineHistoryId)}
+        onClose={() => setRoutineHistoryId(null)}
+        fullWidth
+        maxWidth="md"
+        aria-labelledby="routine-history-title"
+      >
+        <DialogTitle id="routine-history-title">
+          Versjonshistorikk: {routineHistoryTarget?.title?.trim() || "Uten tittel"}
+        </DialogTitle>
+        <DialogContent dividers sx={{ p: 0, display: "flex", minHeight: 320, maxHeight: "60vh" }}>
+          {routineVersionsError ? (
+            <Typography variant="body2" color="error" sx={{ p: 2 }}>
+              Kunne ikke hente historikken.
+            </Typography>
+          ) : routineVersions === null ? (
+            <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+              Henter versjoner …
+            </Typography>
+          ) : routineVersions.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+              Ingen tidligere versjoner ennå. Når teksten endres, legges forrige versjon her automatisk (høyst hvert
+              10. minutt).
+            </Typography>
+          ) : (
+            <>
+              <Box sx={{ width: 230, flexShrink: 0, overflow: "auto", borderRight: "1px solid", borderColor: "divider" }}>
+                {routineVersions.map((version) => (
+                  <MenuItem
+                    key={version.id}
+                    selected={version.id === routineVersionPickId}
+                    onClick={() => setRoutineVersionPickId(version.id)}
+                    sx={{ display: "block", py: 0.8 }}
+                  >
+                    <Typography variant="body2" sx={{ fontWeight: 600, fontSize: "0.84rem" }}>
+                      {formatDateTime(version.savedAtMs)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Skrevet av {version.updatedByName?.trim() || "ukjent bruker"}
+                    </Typography>
+                  </MenuItem>
+                ))}
+              </Box>
+              <Box
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: "auto",
+                  p: 2,
+                  fontSize: "0.92rem",
+                  "& ul, & ol": { pl: 3 },
+                  "& h1": { fontSize: "1.35rem", mt: 0 },
+                  "& h2": { fontSize: "1.15rem" },
+                }}
+                // Innholdet saneres på samme måte som i editoren.
+                dangerouslySetInnerHTML={{
+                  __html: routineVersionPick ? sanitizeRoutineContent(routineVersionPick.content) : "",
+                }}
+              />
+            </>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: "space-between", px: 2 }}>
+          <Typography variant="caption" color="text.secondary">
+            Gjenoppretter teksten. Dagens tekst legges i historikken først.
+          </Typography>
+          <Box sx={{ display: "flex", gap: 1 }}>
+            <Button onClick={() => setRoutineHistoryId(null)}>Lukk</Button>
+            <Button variant="contained" disabled={!routineVersionPick} onClick={handleRestoreRoutineVersion}>
+              Gjenopprett denne versjonen
+            </Button>
+          </Box>
+        </DialogActions>
+      </Dialog>
       <Dialog
         open={Boolean(routineDeleteTarget)}
         onClose={() => setRoutineDeleteConfirmId(null)}
