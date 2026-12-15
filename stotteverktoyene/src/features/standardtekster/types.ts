@@ -21,6 +21,20 @@ export type UpdateStandardTekstDto = {
   productLinks?: StandardTekstProductLink[];
 };
 
+// Én eldre versjon av en standardtekst (historikk). Skrives rett før en endring lagres.
+export type StandardTekstVersion = {
+  id: string;
+  title: string;
+  category: string;
+  content: string;
+  followUps: StandardTekstFollowUp[];
+  // Når denne versjonen ble lagret som gjeldende tekst, og av hvem.
+  updatedAtMs: number;
+  updatedByName?: string;
+  // Når den ble lagt i historikken (altså når den ble erstattet av en nyere).
+  savedAtMs: number;
+};
+
 export type CreateStandardTekstDto = {
   title: string;
   category?: string;

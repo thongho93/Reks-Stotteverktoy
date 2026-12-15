@@ -7,6 +7,8 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  Menu,
+  MenuItem,
   Paper,
   Popover,
   Switch,
@@ -20,7 +22,6 @@ import {
   ListItemButton,
   ListItemText,
   Chip,
-  Divider,
 } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -41,6 +42,28 @@ import {
 } from "../utils/editorText";
 
 const AUTOREPLACE_STORAGE_KEY = "standardtekst-autoerstatning";
+const RECENT_TOKENS_STORAGE_KEY = "standardtekst-sist-brukte-felt";
+
+// Innsettingsfeltene grupperes etter hva de brukes til, så de tar én rad i stedet for tre.
+// Felt som ikke står her havner i «Andre».
+const TOKEN_MENU_GROUPS: Array<{ title: string; labels: string[] }> = [
+  { title: "Preparat", labels: ["PREPARAT1", "PREPARAT2", "VIRKESTOFF", "DEN_DE", "VAREN(E)", "MEDISIN(ENE)"] },
+  { title: "Tall og dato", labels: ["TALL", "TALL1", "PAKKE", "DATO", "DATO_MND", "KLOKKESLETT_DAG"] },
+  {
+    title: "Dosering og form",
+    labels: ["DOSERING", "DOSERING1", "DOSERING2", "FORMULERING", "FORMULERING1", "FORMULERING2"],
+  },
+  { title: "Fritekst og valg", labels: ["FRITEKST", "FRITEKST1", "FRITEKST2", "ALTERNATIV", "VALGFRI SETNING"] },
+];
+
+function readRecentTokens(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_TOKENS_STORAGE_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === "string").slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
 const RECENT_CHARS_STORAGE_KEY = "standardtekst-sist-brukte-tegn";
 const PREVIEW_STORAGE_KEY = "standardtekst-forhandsvisning";
 
@@ -88,6 +111,8 @@ type Props = {
   onCancel: () => void;
   onSave: () => void;
   onStartEdit: () => void;
+  // Åpner historikken (eldre versjoner). Utelatt for tekster som ikke er lagret ennå.
+  onOpenHistory?: () => void;
   onDelete: () => void;
   deleting: boolean;
 
@@ -117,6 +142,7 @@ export default function StandardTekstContent({
   onCancel,
   onSave,
   onStartEdit,
+  onOpenHistory,
   onDelete,
   deleting,
   onCopy,
@@ -147,6 +173,8 @@ export default function StandardTekstContent({
   const [previewOpen, setPreviewOpen] = useState<boolean>(() => readStoredFlag(PREVIEW_STORAGE_KEY, true));
   const [pasteNote, setPasteNote] = useState(false);
   const [saveWarnOpen, setSaveWarnOpen] = useState(false);
+  const [tokenMenu, setTokenMenu] = useState<{ title: string; anchor: HTMLElement } | null>(null);
+  const [recentTokens, setRecentTokens] = useState<string[]>(readRecentTokens);
   const lastAutoReplaceRef = useRef<{ start: number; original: string; replacement: string } | null>(null);
 
   const templateWarnings = useMemo(() => (isEditing ? validateTemplate(draftContent) : []), [draftContent, isEditing]);
@@ -324,7 +352,51 @@ export default function StandardTekstContent({
   };
 
   // Helper for inserting token at current textarea selection (not using tokenCursor)
-  const insertTokenFromTextareaSelection = (tokenText: string) => {
+  const tokenMenuGroups = useMemo(() => {
+    const known = new Set(TOKEN_MENU_GROUPS.flatMap((g) => g.labels));
+    const groups = TOKEN_MENU_GROUPS.map((g) => ({
+      title: g.title,
+      tokens: g.labels
+        .map((label) => TOKEN_OPTIONS.find((t) => t.label === label))
+        .filter((t): t is (typeof TOKEN_OPTIONS)[number] => Boolean(t)),
+    }));
+    const rest = TOKEN_OPTIONS.filter((t) => !known.has(t.label));
+    if (rest.length) groups.push({ title: "Andre", tokens: rest });
+    return groups.filter((g) => g.tokens.length > 0);
+  }, [TOKEN_OPTIONS]);
+
+  const recentTokenDefs = useMemo(
+    () =>
+      recentTokens
+        .map((label) => TOKEN_OPTIONS.find((t) => t.label === label))
+        .filter((t): t is (typeof TOKEN_OPTIONS)[number] => Boolean(t)),
+    [recentTokens, TOKEN_OPTIONS],
+  );
+
+  const rememberToken = (label: string) => {
+    const next = [label, ...recentTokens.filter((l) => l !== label)].slice(0, 5);
+    setRecentTokens(next);
+    writeStoredValue(RECENT_TOKENS_STORAGE_KEY, JSON.stringify(next));
+  };
+
+  const openTokenMenu = (title: string, anchor: HTMLElement) => {
+    const textarea = contentInputRef.current;
+    specialCursorRef.current = {
+      start: textarea?.selectionStart ?? draftContent.length,
+      end: textarea?.selectionEnd ?? draftContent.length,
+    };
+    setTokenMenu({ title, anchor });
+  };
+
+  const insertTokenFromMenu = (label: string, insert: string) => {
+    const { start, end } = specialCursorRef.current;
+    setTokenMenu(null);
+    insertTokenAtRange(insert, start, end);
+    rememberToken(label);
+  };
+
+  const insertTokenFromTextareaSelection = (tokenText: string, label?: string) => {
+    if (label) rememberToken(label);
     const textarea = contentInputRef.current;
     if (!textarea) return;
 
@@ -420,6 +492,18 @@ export default function StandardTekstContent({
               >
                 Rediger
               </Button>
+              {onOpenHistory ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onOpenHistory}
+                  className={styles.pillButton}
+                  disabled={saving || deleting}
+                >
+                  Historikk
+                </Button>
+              ) : null}
               <Button
                 variant="outlined"
                 size="small"
@@ -765,35 +849,38 @@ export default function StandardTekstContent({
                       Innsettingsfelt:
                     </Typography>
 
-                    {(["PREPARAT", "TALL", "VARE", "ANNET"] as const).map((group, groupIndex) => {
-                      const groupTokens = TOKEN_OPTIONS.filter((t) => t.group === group);
-                      if (!groupTokens.length) return null;
+                    {tokenMenuGroups.map((group) => (
+                      <Button
+                        key={group.title}
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => openTokenMenu(group.title, e.currentTarget)}
+                        sx={{ textTransform: "none", borderRadius: 999, minWidth: 0, px: 1.5, fontWeight: 600 }}
+                      >
+                        {group.title} ▾
+                      </Button>
+                    ))}
 
-                      return (
-                        <Box
-                          key={group}
-                          sx={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 1,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          {groupIndex > 0 ? <Divider flexItem orientation="vertical" sx={{ mx: 0.5 }} /> : null}
-                          {groupTokens.map((t) => (
-                            <Chip
-                              key={t.label}
-                              size="small"
-                              variant="outlined"
-                              label={t.label}
-                              clickable
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => insertTokenFromTextareaSelection(t.insert)}
-                            />
-                          ))}
-                        </Box>
-                      );
-                    })}
+                    {recentTokenDefs.length > 0 ? (
+                      <>
+                        <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                          Sist brukt:
+                        </Typography>
+                        {recentTokenDefs.map((t) => (
+                          <Chip
+                            key={t.label}
+                            size="small"
+                            variant="outlined"
+                            label={t.label}
+                            clickable
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertTokenFromTextareaSelection(t.insert, t.label)}
+                          />
+                        ))}
+                      </>
+                    ) : null}
                   </Stack>
                 </Box>
 
@@ -1054,6 +1141,29 @@ export default function StandardTekstContent({
                   </Box>
                 ))}
               </Popover>
+
+              <Menu
+                open={Boolean(tokenMenu)}
+                anchorEl={tokenMenu?.anchor ?? null}
+                onClose={() => {
+                  setTokenMenu(null);
+                  requestAnimationFrame(() => contentInputRef.current?.focus());
+                }}
+                slotProps={{ paper: { sx: { maxHeight: 360, minWidth: 280 } } }}
+              >
+                {(tokenMenuGroups.find((g) => g.title === tokenMenu?.title)?.tokens ?? []).map((t) => (
+                  <MenuItem key={t.label} dense onClick={() => insertTokenFromMenu(t.label, t.insert)}>
+                    <ListItemText
+                      primary={t.label}
+                      secondary={t.help}
+                      slotProps={{
+                        primary: { sx: { fontWeight: 600, fontSize: "0.85rem" } },
+                        secondary: { sx: { whiteSpace: "normal", fontSize: "0.75rem" } },
+                      }}
+                    />
+                  </MenuItem>
+                ))}
+              </Menu>
 
               <Dialog open={saveWarnOpen} onClose={() => setSaveWarnOpen(false)}>
                 <DialogTitle>Lagre likevel?</DialogTitle>

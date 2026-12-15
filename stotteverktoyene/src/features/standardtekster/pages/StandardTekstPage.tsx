@@ -73,7 +73,14 @@ import { textHasLinkedProduct, type PickedProduct } from "../utils/productLinks"
 import type { ClockDay } from "../components/ClockTokenInput";
 import PinkSwitch from "../components/PinkSwitch";
 import { deleteStandardTekst } from "../utils/deleteStandardTekst";
-import type { StandardTekstFollowUp, StandardTekstProductLink } from "../types";
+import StandardTekstHistoryDialog from "../components/StandardTekstHistoryDialog";
+import { LOCAL_NEW_STANDARDTEKST_ID, isLocalNewStandardtekstId } from "../utils/newDraft";
+import type {
+  StandardTekst,
+  StandardTekstFollowUp,
+  StandardTekstProductLink,
+  StandardTekstVersion,
+} from "../types";
 import { logUsage } from "../../../shared/services/usage";
 import { useNavigationGuard } from "../../../shared/hooks/useNavigationGuard";
 import { PAGE_MAX_WIDTH, pageFrameSx } from "../../../app/pageLayout";
@@ -577,6 +584,11 @@ export default function StandardTekstPage() {
   const [restoredDraftAt, setRestoredDraftAt] = useState<number | null>(null);
   // Noen andre lagret denne teksten mens du redigerte.
   const [remoteChangedWhileEditing, setRemoteChangedWhileEditing] = useState(false);
+  // Historikk (eldre versjoner) og en gjenopprettet versjon som ligger i redigeringsfeltene.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // Teksten et nytt utkast startet med, for å se om noe er skrevet siden.
+  const newDraftStartContentRef = useRef("");
+  const [restoredVersionAt, setRestoredVersionAt] = useState<number | null>(null);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -619,6 +631,8 @@ export default function StandardTekstPage() {
     async (textId: string, next: StandardTekstProductLink[]) => {
       const previous = productLinksById[textId] ?? [];
       setProductLinksById((map) => ({ ...map, [textId]: next }));
+      // Ny, ulagret tekst: koblingene tas med når teksten opprettes.
+      if (isLocalNewStandardtekstId(textId)) return;
       try {
         await standardTeksterApi.setProductLinks(textId, next);
       } catch (e) {
@@ -1724,6 +1738,7 @@ export default function StandardTekstPage() {
     setFollowUpLabel("");
     setEditingFollowUpId(null);
     setRestoredDraftAt(null);
+    setRestoredVersionAt(null);
     setRemoteChangedWhileEditing(false);
 
     // Et mellomlagret utkast fra en tidligere økt settes inn igjen hvis teksten ikke er endret siden.
@@ -1752,11 +1767,26 @@ export default function StandardTekstPage() {
     setDraftContent(normalizeTemplateContent(selected.content ?? ""));
     setDraftFollowUps((selected.followUps ?? []) as StandardTekstFollowUp[]);
     setRestoredDraftAt(null);
+    setRestoredVersionAt(null);
+  };
+
+  // Åpner en eldre versjon i redigering. Ingenting lagres før du trykker Lagre, og da havner
+  // dagens tekst i historikken, så en gjenoppretting kan angres på samme måte.
+  const restoreVersion = (version: StandardTekstVersion) => {
+    setHistoryOpen(false);
+    startEdit();
+    setDraftTitle(version.title);
+    setDraftCategory(version.category);
+    setDraftContent(normalizeTemplateContent(version.content));
+    setDraftFollowUps(version.followUps);
+    setRestoredDraftAt(null);
+    setRestoredVersionAt(version.savedAtMs);
   };
 
   const cancelEdit = () => {
     if (selected) clearStoredDraft(selected.id);
     setRestoredDraftAt(null);
+    setRestoredVersionAt(null);
     setRemoteChangedWhileEditing(false);
     setDraftTitle(selected?.title ?? "");
     setDraftCategory(selected?.category ?? "");
@@ -1795,33 +1825,74 @@ export default function StandardTekstPage() {
         return [...draftFollowUps, { id: followUpPick.id, label }];
       })();
 
-      await standardTeksterApi.update(
-        selected.id,
-        {
-          title: draftTitle,
-          category: draftCategory.trim() || undefined,
-          content: sanitizedDraftContent,
-          followUps: followUpsToSave,
-        },
-        actor,
-      );
+      if (isLocalNewStandardtekstId(selected.id)) {
+        // Første lagring av en ny tekst: nå opprettes dokumentet, med innholdet ferdig skrevet.
+        const created = await standardTeksterApi.create(
+          {
+            title: draftTitle,
+            category: draftCategory.trim() || undefined,
+            content: sanitizedDraftContent,
+            followUps: followUpsToSave,
+            productLinks: productLinksById[selected.id],
+          },
+          actor,
+        );
+        setItems((prev) =>
+          [created, ...prev.filter((it) => it.id !== selected.id && it.id !== created.id)].sort((a, b) =>
+            a.title.localeCompare(b.title, "nb"),
+          ),
+        );
+        setProductLinksById((map) => {
+          const { [selected.id]: links, ...rest } = map;
+          return links?.length ? { ...rest, [created.id]: links } : rest;
+        });
+        setSelectedId(created.id);
+      } else {
+        // Dagens tekst legges i historikken før den overskrives. Feiler det, lagres teksten likevel.
+        if (
+          actor?.uid &&
+          standardtekstDraftDiffers(selected, {
+            title: draftTitle,
+            category: draftCategory,
+            content: sanitizedDraftContent,
+            followUps: followUpsToSave,
+          })
+        ) {
+          try {
+            await standardTeksterApi.archiveVersion(selected, actor.uid);
+          } catch (archiveError) {
+            console.warn("Kunne ikke lagre forrige versjon i historikken", archiveError);
+          }
+        }
 
-      // Oppdater lokalt state så UI viser ny tekst uten refresh
-      setItems((prev) =>
-        prev.map((it) =>
-          it.id === selected.id
-            ? {
-                ...it,
-                title: draftTitle,
-                category: draftCategory.trim() || undefined,
-                content: sanitizedDraftContent,
-                followUps: followUpsToSave,
-                updatedByName: actor?.name ?? it.updatedByName,
-                updatedAt: new Date(),
-              }
-            : it,
-        ),
-      );
+        await standardTeksterApi.update(
+          selected.id,
+          {
+            title: draftTitle,
+            category: draftCategory.trim() || undefined,
+            content: sanitizedDraftContent,
+            followUps: followUpsToSave,
+          },
+          actor,
+        );
+
+        // Oppdater lokalt state så UI viser ny tekst uten refresh
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === selected.id
+              ? {
+                  ...it,
+                  title: draftTitle,
+                  category: draftCategory.trim() || undefined,
+                  content: sanitizedDraftContent,
+                  followUps: followUpsToSave,
+                  updatedByName: actor?.name ?? it.updatedByName,
+                  updatedAt: new Date(),
+                }
+              : it,
+          ),
+        );
+      }
 
       // Sync local draft + clear add-form
       setDraftContent(sanitizedDraftContent);
@@ -1832,6 +1903,7 @@ export default function StandardTekstPage() {
 
       clearStoredDraft(selected.id);
       setRestoredDraftAt(null);
+      setRestoredVersionAt(null);
       setRemoteChangedWhileEditing(false);
       setIsEditing(false);
       return true;
@@ -1863,13 +1935,21 @@ export default function StandardTekstPage() {
     setErrorLocal(null);
 
     try {
-      const localItem = await standardTeksterApi.createEmpty(actor);
+      // Ingenting skrives til databasen før første Lagre; utkastet lever bare her i nettleseren.
+      const localItem: StandardTekst = {
+        id: LOCAL_NEW_STANDARDTEKST_ID,
+        title: "Ny standardtekst",
+        category: undefined,
+        content: "",
+        followUps: [],
+        isActive: true,
+        createdByName: actor?.name ?? undefined,
+        updatedByName: actor?.name ?? undefined,
+        updatedAt: null,
+      };
 
       // Add to local list and select it immediately
-      setItems((prev) => {
-        const next = [localItem, ...prev];
-        return next.sort((a, b) => a.title.localeCompare(b.title, "nb"));
-      });
+      setItems((prev) => [localItem, ...prev.filter((it) => it.id !== LOCAL_NEW_STANDARDTEKST_ID)]);
 
       setSelectedId(localItem.id);
 
@@ -1883,6 +1963,9 @@ export default function StandardTekstPage() {
           ? normalized
           : sanitizeFarmasoytSignature(DEFAULT_NEW_STANDARDTEKST_CONTENT),
       );
+      newDraftStartContentRef.current = normalized.trim().length
+        ? normalized
+        : sanitizeFarmasoytSignature(DEFAULT_NEW_STANDARDTEKST_CONTENT);
       setIsEditing(true);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Ukjent feil ved opprettelse";
@@ -2599,9 +2682,33 @@ export default function StandardTekstPage() {
     }
   };
 
+  // Avbryt/Slett på en ny tekst som aldri er lagret: det finnes ingenting å slette i databasen,
+  // så teksten forkastes. Har du skrevet noe, spør vi først.
+  const requestDiscardLocalNew = () => {
+    const title = draftTitle.trim();
+    const untouched =
+      (title === "" || title === "Ny standardtekst") &&
+      !draftCategory.trim() &&
+      (!draftContent.trim() ||
+        normalizeTemplateContent(draftContent) === normalizeTemplateContent(newDraftStartContentRef.current));
+    if (untouched) {
+      const id = selected?.id;
+      setItems((prev) => prev.filter((it) => it.id !== id));
+      setSelectedId(null);
+      setIsEditing(false);
+      return;
+    }
+    pendingActionRef.current = null;
+    setLeaveConfirmOpen(true);
+  };
+
   const requestDelete = () => {
     if (!canManageStandardTekster) return;
     if (!selected) return;
+    if (isLocalNewStandardtekstId(selected.id)) {
+      requestDiscardLocalNew();
+      return;
+    }
     setDeleteOpen(true);
   };
 
@@ -2617,12 +2724,18 @@ export default function StandardTekstPage() {
     setErrorLocal(null);
 
     try {
-      await deleteStandardTekst({
-        id: selected.id,
-        setItems,
-        setSelectedId,
-        onError: (msg) => setErrorLocal(msg),
-      });
+      if (isLocalNewStandardtekstId(selected.id)) {
+        // Aldri lagret: det finnes ikke noe i databasen å slette.
+        setItems((prev) => prev.filter((it) => it.id !== selected.id));
+        setSelectedId(null);
+      } else {
+        await deleteStandardTekst({
+          id: selected.id,
+          setItems,
+          setSelectedId,
+          onError: (msg) => setErrorLocal(msg),
+        });
+      }
 
       setDeleteOpen(false);
       setIsEditing(false);
@@ -2639,6 +2752,7 @@ export default function StandardTekstPage() {
 
   const toggleStandardTekstActive = async (id: string, isActive: boolean) => {
     if (!canManageStandardTekster) return;
+    if (isLocalNewStandardtekstId(id)) return;
 
     await standardTeksterApi.update(id, { isActive }, actor);
 
@@ -2734,7 +2848,8 @@ export default function StandardTekstPage() {
     setLeaveActionBusy(true);
     try {
       if (idToDelete) {
-        await standardTeksterApi.remove(idToDelete);
+        // En lokal, aldri lagret tekst finnes ikke i databasen.
+        if (!isLocalNewStandardtekstId(idToDelete)) await standardTeksterApi.remove(idToDelete);
         setItems((prev) => prev.filter((it) => it.id !== idToDelete));
       }
       setLeaveConfirmOpen(false);
@@ -2765,6 +2880,10 @@ export default function StandardTekstPage() {
 
   // Avbryt-knappen: spør først hvis noe er endret.
   const requestCancelEdit = () => {
+    if (selected && isLocalNewStandardtekstId(selected.id)) {
+      requestDiscardLocalNew();
+      return;
+    }
     if (hasUnsavedEdits) {
       pendingActionRef.current = null;
       setUnsavedOpen(true);
@@ -3059,6 +3178,12 @@ export default function StandardTekstPage() {
                   Gjenopprettet et ulagret utkast fra {formatDraftTime(restoredDraftAt)}.
                 </Alert>
               )}
+              {isEditing && restoredVersionAt !== null && (
+                <Alert severity="info" sx={{ mb: 1.25, mt: 2 }} onClose={() => setRestoredVersionAt(null)}>
+                  Du redigerer versjonen fra {formatDraftTime(restoredVersionAt)}. Ingenting er lagret ennå: trykk
+                  Lagre for å gjøre den gjeldende, eller Avbryt for å beholde dagens tekst.
+                </Alert>
+              )}
               {isEditing && remoteChangedWhileEditing && (
                 <Alert severity="warning" sx={{ mb: 1.25, mt: 2 }} onClose={() => setRemoteChangedWhileEditing(false)}>
                   Noen andre har lagret denne teksten mens du redigerte. Lagrer du nå, overskrives deres endringer.
@@ -3080,6 +3205,11 @@ export default function StandardTekstPage() {
                 onCancel={requestCancelEdit}
                 onSave={saveEdit}
                 onStartEdit={startEdit}
+                onOpenHistory={
+                  canManageStandardTekster && selected && !isLocalNewStandardtekstId(selected.id)
+                    ? () => setHistoryOpen(true)
+                    : undefined
+                }
                 onDelete={requestDelete}
                 deleting={deleting}
                 onCopy={copyBodyToClipboard}
@@ -3354,15 +3484,15 @@ export default function StandardTekstPage() {
       <Dialog open={leaveConfirmOpen} onClose={handleContinueWriting}>
         <DialogTitle>Du har en ulagret standardtekst</DialogTitle>
         <DialogContent>
-          Den nye standardteksten er ikke lagret ennå. Lagre den, fortsett å skrive, eller slett
-          den før du forlater siden.
+          Den nye standardteksten er ikke lagret ennå. Lagre den, fortsett å skrive, eller{" "}
+          {isLocalNewStandardtekstId(selected?.id) ? "forkast" : "slett"} den før du forlater siden.
         </DialogContent>
         <DialogActions>
           <Button onClick={handleContinueWriting} disabled={leaveActionBusy}>
             Fortsett å skrive
           </Button>
           <Button onClick={handleDeleteAndLeave} color="error" disabled={leaveActionBusy}>
-            {leaveActionBusy ? "Sletter..." : "Slett"}
+            {isLocalNewStandardtekstId(selected?.id) ? "Forkast" : leaveActionBusy ? "Sletter..." : "Slett"}
           </Button>
           <Button
             onClick={handleSaveAndLeave}
@@ -3373,6 +3503,12 @@ export default function StandardTekstPage() {
           </Button>
         </DialogActions>
       </Dialog>
+      <StandardTekstHistoryDialog
+        open={historyOpen}
+        current={selected}
+        onClose={() => setHistoryOpen(false)}
+        onRestore={restoreVersion}
+      />
       <Dialog open={unsavedOpen} onClose={handleUnsavedContinue}>
         <DialogTitle>Du har ulagrede endringer</DialogTitle>
         <DialogContent>

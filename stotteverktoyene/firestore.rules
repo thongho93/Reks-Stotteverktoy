@@ -275,6 +275,34 @@ service cloud.firestore {
     match /Standardtekster/{docId} {
       allow read: if true;
       allow create, update, delete: if isAdmin();
+
+      // Eldre versjoner av teksten (historikk). Skrives av klienten rett før en endring lagres,
+      // de eldste slettes når det blir mer enn 30. Kan bare leses og skrives av administratorer
+      // og kan ikke endres etter opprettelse.
+      match /versions/{versionId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          && request.resource.data.keys().hasOnly([
+            "title", "category", "content", "followUps", "updatedAtMs", "updatedByName",
+            "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.keys().hasAll([
+            "title", "category", "content", "followUps", "updatedAtMs", "updatedByName",
+            "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 500
+          && request.resource.data.category is string && request.resource.data.category.size() <= 200
+          && request.resource.data.content is string && request.resource.data.content.size() <= 100000
+          && request.resource.data.followUps is list && request.resource.data.followUps.size() <= 50
+          && request.resource.data.updatedAtMs is number
+          && (request.resource.data.updatedByName == null
+            || (request.resource.data.updatedByName is string && request.resource.data.updatedByName.size() <= 200))
+          && request.resource.data.savedAt == request.time
+          && request.resource.data.savedAtMs is number
+          && request.resource.data.writtenByUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
     }
 
     // Owners

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StandardTekst, StandardTekstProductLink } from "../types";
 import { standardTeksterApi } from "../services/standardTeksterApi";
+import { isLocalNewStandardtekstId } from "../utils/newDraft";
 
 type UseStandardTeksterResult = {
   items: StandardTekst[];
@@ -189,11 +190,12 @@ export function useStandardTekster(): UseStandardTeksterResult {
       const mapped = await standardTeksterApi.fetchAll();
       if (runId !== runIdRef.current) return;
 
-      setItems(mapped);
+      // Et lokalt, ulagret «Ny standardtekst» finnes ikke på serveren og skal ikke forsvinne.
+      setItems((prev) => [...prev.filter((it) => isLocalNewStandardtekstId(it.id)), ...mapped]);
       setProductLinksById(toLinkMap(mapped));
       writeCachedItems(mapped);
       setSelectedId((prev) => {
-        if (prev && mapped.some((it) => it.id === prev)) return prev;
+        if (prev && (isLocalNewStandardtekstId(prev) || mapped.some((it) => it.id === prev))) return prev;
         return null;
       });
     } catch (e) {
@@ -227,12 +229,18 @@ export function useStandardTekster(): UseStandardTeksterResult {
     // på nytt. reconcileItems beholder referanser for uendrede tekster.
     const unsubscribe = standardTeksterApi.subscribeAll(
       (mapped) => {
-        setItems((prev) => reconcileItems(prev, mapped));
+        setItems((prev) => {
+          const local = prev.filter((it) => isLocalNewStandardtekstId(it.id));
+          if (!local.length) return reconcileItems(prev, mapped);
+          return [...local, ...reconcileItems(prev.filter((it) => !isLocalNewStandardtekstId(it.id)), mapped)];
+        });
         const links = toLinkMap(mapped);
         setProductLinksById((prev) => (sameLinkMap(prev, links) ? prev : links));
         writeCachedItems(mapped);
         // Nullstill valget kun hvis den valgte teksten faktisk er slettet.
-        setSelectedId((prev) => (prev && !mapped.some((it) => it.id === prev) ? null : prev));
+        setSelectedId((prev) =>
+          prev && !isLocalNewStandardtekstId(prev) && !mapped.some((it) => it.id === prev) ? null : prev,
+        );
         setError(null);
         setLoading(false);
       },
