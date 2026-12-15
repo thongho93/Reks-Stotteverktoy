@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -57,7 +58,7 @@ import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/style
 import { pageFrameSx } from "../../../app/pageLayout";
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
-import { erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
+import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
 import {
   beregnVare,
   finnGruppeMaal,
@@ -506,9 +507,13 @@ export default function LagerbeholdningPage() {
   // urelatert utklippstavleinnhold ikke limes inn ved et uhell.
   const extractUttakBlock = useCallback((text: string): string => {
     const trimmed = text.trim();
-    if (!trimmed || parseUttakInput(trimmed).length === 0) return "";
+    if (!trimmed || !erUttakshistorikk(trimmed)) return "";
     return trimmed;
   }, []);
+
+  // Innliming som ikke ser ut som uttakshistorikk (f.eks. bare et varenummer) avvises med en melding.
+  const [limFeil, setLimFeil] = useState(false);
+  const avvisInnliming = useCallback(() => setLimFeil(true), []);
 
   // Etter en innliming flyttes fokus til første doseringsfelt, så neste steg
   // (oppgi dosering) er klart uten ekstra klikk. Settes ved innliming, utføres
@@ -538,14 +543,19 @@ export default function LagerbeholdningPage() {
     const onPaste = (e: ClipboardEvent) => {
       const mal = e.target as HTMLElement | null;
       if (mal?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-      const blokk = extractUttakBlock(e.clipboardData?.getData("text") ?? "");
-      if (!blokk) return;
+      const tekst = e.clipboardData?.getData("text") ?? "";
+      const blokk = extractUttakBlock(tekst);
+      if (!blokk) {
+        if (tekst.trim()) avvisInnliming();
+        return;
+      }
       e.preventDefault();
+      setLimFeil(false);
       appendUttak(blokk);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [extractUttakBlock, appendUttak]);
+  }, [extractUttakBlock, appendUttak, avvisInnliming]);
 
   const referansedato = useMemo(
     () => fromDateInputValue(referansedatoInput) ?? new Date(),
@@ -1032,6 +1042,12 @@ export default function LagerbeholdningPage() {
               )}
             </Box>
 
+            {limFeil && (
+              <Alert severity="warning" onClose={() => setLimFeil(false)} sx={{ fontSize: 13 }}>
+                Dette ser ikke ut som uttakshistorikk. Kopier uttakslinjene fra Reks (dato, varenr, navn, pakker og mengde), ikke bare varenummeret.
+              </Alert>
+            )}
+
             <Collapse in={!panelLukket} timeout="auto" sx={{ mt: panelLukket ? -2 : 0 }}>
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
 
@@ -1065,7 +1081,10 @@ export default function LagerbeholdningPage() {
                   onPaste={(e) => {
                     e.preventDefault();
                     const blokk = extractUttakBlock(e.clipboardData.getData("text"));
-                    if (blokk) appendUttak(blokk);
+                    if (blokk) {
+                      setLimFeil(false);
+                      appendUttak(blokk);
+                    } else avvisInnliming();
                   }}
                   onFocus={() => setIsUttakFocused(true)}
                   onBlur={() => setIsUttakFocused(false)}
@@ -1081,7 +1100,13 @@ export default function LagerbeholdningPage() {
               inputRef={uttakInputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onPaste={() => {
+              onPaste={(e) => {
+                if (!extractUttakBlock(e.clipboardData.getData("text"))) {
+                  e.preventDefault();
+                  avvisInnliming();
+                  return;
+                }
+                setLimFeil(false);
                 pendingDoseFocusRef.current = true;
               }}
               onFocus={() => setIsUttakFocused(true)}

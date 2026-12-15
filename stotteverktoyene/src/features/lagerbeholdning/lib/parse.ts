@@ -192,8 +192,8 @@ export const parseUttakLine = (line: string): ParsedUttak | null => {
     if (pakMatch) pakningsstorrelse = Number(pakMatch[1]);
   }
 
-  // Forkast linjer vi ikke fikk noe meningsfullt ut av.
-  if (dato == null && varenr == null && mengde == null) return null;
+  // Et uttak har alltid en dato. Uten den er det ikke en uttakslinje (f.eks. bare et varenummer).
+  if (!datoMatch) return null;
 
   return {
     dager,
@@ -239,6 +239,13 @@ const byggRecords = (input: string): string[] => {
   // Fant vi ingen markører? Tolk hver linje som sin egen record.
   return records.length > 0 ? records : lines;
 };
+
+/**
+ * Ser innlimt tekst ut som uttakshistorikk fra Reks? Minst én linje må ha både dato og mengde.
+ * Et enkelt varenummer, eller annen tekst, godtas ikke.
+ */
+export const erUttakshistorikk = (tekst: string): boolean =>
+  parseUttakInput(tekst).some((u) => u.dato != null && u.mengde != null);
 
 export const parseUttakInput = (input: string): ParsedUttak[] =>
   byggRecords(input)
