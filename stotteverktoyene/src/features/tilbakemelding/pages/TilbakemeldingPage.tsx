@@ -42,7 +42,8 @@ import EmojiEmotionsOutlinedIcon from "@mui/icons-material/EmojiEmotionsOutlined
 import LinkOutlinedIcon from "@mui/icons-material/LinkOutlined";
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "../../../firebase/firebase";
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { DEV_ADMIN, useAuthUser } from "../../../app/auth/useAuthUser";
+import { buildMockRoutineDocuments } from "../devMockRoutines";
 import { ROUTINE_TAB_QUERY_KEY, ROUTINE_DOC_QUERY_KEY } from "../../produktograd/queryKeys";
 import {
   ROUTINE_ALLOWED_STYLE_PROPS,
@@ -714,6 +715,19 @@ export default function TilbakemeldingPage() {
 
   React.useEffect(() => {
     if (!user?.uid) {
+      if (DEV_ADMIN) {
+        // Kun dev: oppdiktede rutiner. Firebase ser deg som utlogget, så ingenting leses
+        // eller skrives (lagringen under krever user.uid). Endringer ligger bare i minnet.
+        const mock = buildMockRoutineDocuments();
+        setRoutineDocuments((prev) => (prev.length > 0 ? prev : mock));
+        setSelectedRoutineDocumentId((current) => {
+          const exists = (id: string | null | undefined) => (id && mock.some((d) => d.id === id) ? id : null);
+          return exists(current) ?? exists(readSavedRoutineSelection()) ?? mock[0].id;
+        });
+        setRoutineLoaded(false);
+        routineSyncSignatureRef.current = "";
+        return;
+      }
       const first = createDefaultRoutineDocument();
       setRoutineDocuments([first]);
       setSelectedRoutineDocumentId(first.id);
