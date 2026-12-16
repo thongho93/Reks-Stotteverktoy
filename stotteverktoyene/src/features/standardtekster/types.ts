@@ -69,4 +69,8 @@ export type PreparatRow = {
   // Samme tekst som baseText, men med produsentnavnet fra preparatnavnet
   producerText: string | null;
   packSize: string | null;
+
+  // true når teksten er skrevet rett i teksten uten at et varenummer er valgt.
+  // Slike rader har ingen produktdata og regnes ikke som et valgt produkt.
+  freeText?: boolean;
 };

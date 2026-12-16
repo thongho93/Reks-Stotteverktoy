@@ -602,13 +602,15 @@ export default function StandardTekstPage() {
     addPickedPreparat,
     removePreparatById,
     reformatPickedPreparats,
+    setPickedForRow,
+    addFreeTextPreparat,
   } = usePreparatRows();
 
   // Preparatene som er valgt nå, brukt til å anbefale tekster som er knyttet til dem.
   const pickedProducts = useMemo<PickedProduct[]>(
     () =>
       preparatRows
-        .filter((r) => r.picked)
+        .filter((r) => r.picked && !r.freeText)
         .map((r) => ({
           key: String(r.pickedKey ?? r.picked),
           label: r.baseText?.trim() || null,
@@ -764,8 +766,11 @@ export default function StandardTekstPage() {
   // Er det lagt inn 2 eller flere preparater, velges setninger med DOSERING bort automatisk
   // (f.eks. «(DOSERING FORMULERING daglig)»), siden én dosering ikke gjelder alle.
   const autoRemovedOptional = useMemo<number[]>(
-    () => (pickedProducts.length >= 2 ? getOptionalGroupIndicesWithDosering(activeTemplateContent) : []),
-    [pickedProducts.length, activeTemplateContent],
+    () =>
+      preparatRows.filter((r) => r.picked).length >= 2
+        ? getOptionalGroupIndicesWithDosering(activeTemplateContent)
+        : [],
+    [preparatRows, activeTemplateContent],
   );
   // Det som faktisk gjelder: automatikken, overstyrt av det brukeren selv har klikket på.
   const effectiveOptionalRemoved = useMemo(() => {
@@ -3337,6 +3342,17 @@ export default function StandardTekstPage() {
                       const count = getOptionalGroupCount(activeTemplateContent);
                       return Array.from({ length: count }, (_, i) => Boolean(effectiveOptionalRemoved[i]));
                     })(),
+                    // Rett preparatnavnet rett i teksten, eller skriv fritekst før noe er valgt.
+                    // Varenummeret på en valgt rad beholdes.
+                    onPickedPreparatChange: (pickedIndex, value) => {
+                      const row = preparatRows.filter((r) => r.picked)[pickedIndex];
+                      if (row) {
+                        if (value.trim()) setPickedForRow(row.id, value);
+                        else if (row.freeText) removePreparatById(row.id);
+                        return;
+                      }
+                      if (value.trim()) addFreeTextPreparat(value);
+                    },
                     onOptionalToggle: (occurrenceIdx) => {
                       setOptionalRemovedByIndex((prev) => ({
                         ...prev,

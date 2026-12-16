@@ -1049,6 +1049,26 @@ export function usePreparatRows() {
     ]);
   }, []);
 
+  // Preparatnavn skrevet rett i teksten før noe varenummer er valgt.
+  const addFreeTextPreparat = useCallback((text: string) => {
+    setPreparatRows((prev) => {
+      const nextId = (prev[prev.length - 1]?.id ?? 0) + 1;
+      const kept = prev.filter((r) => r.picked);
+      return [
+        ...kept,
+        {
+          id: nextId,
+          picked: text,
+          pickedKey: `fritekst-${nextId}`,
+          baseText: null,
+          producerText: null,
+          packSize: null,
+          freeText: true,
+        },
+      ];
+    });
+  }, []);
+
   const addPickedPreparat = useCallback(
     (
       picked: string,
@@ -1070,7 +1090,8 @@ export function usePreparatRows() {
         if (alreadyPicked) return prev;
 
         const nextId = (prev[prev.length - 1]?.id ?? 0) + 1;
-        const kept = prev.filter((r) => r.picked);
+        // Et valgt varenummer erstatter fritekst som er skrevet inn på forhånd.
+        const kept = prev.filter((r) => r.picked && !r.freeText);
         return [
           ...kept,
           {
@@ -1113,7 +1134,7 @@ export function usePreparatRows() {
     ) => {
       setPreparatRows((prev) =>
         prev.map((row) => {
-          if (!row.picked) return row;
+          if (!row.picked || row.freeText) return row;
           const nextPicked = formatter(row);
           return { ...row, picked: (nextPicked ?? row.picked).trim() };
         }),
@@ -1130,6 +1151,7 @@ export function usePreparatRows() {
     resetPreparatRows,
     clearPreparats,
     addPickedPreparat,
+    addFreeTextPreparat,
     removePreparatById,
     reformatPickedPreparats,
   };

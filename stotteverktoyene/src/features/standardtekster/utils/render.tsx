@@ -6,6 +6,7 @@ import ClockTokenInput from "../components/ClockTokenInput";
 import type { ClockChoice } from "../components/ClockTokenInput";
 import DateTokenInput from "../components/DateTokenInput";
 import FormuleringTokenInput from "../components/FormuleringTokenInput";
+import PreparatTokenInput from "../components/PreparatTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
 import { isReservedBraceToken, pakkeWordForValue } from "./preparat";
 
@@ -51,6 +52,8 @@ export function renderContentWithPreparatHighlight(
     optionalRemoved?: boolean[];
     /** Kalles med forekomst-indeks når bruker klikker en valgfri setning av/på. */
     onOptionalToggle?: (occurrenceIndex: number) => void;
+    /** Når satt kan preparatnavnet rettes rett på merkelappen. Indeks = plassen blant valgte preparater. */
+    onPickedPreparatChange?: (pickedIndex: number, value: string) => void;
   }
 ) {
   let formuleringOccurrenceIdx = 0;
@@ -450,6 +453,55 @@ export function renderContentWithPreparatHighlight(
         ? "0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 1px 2px rgba(6, 78, 59, 0.42)"
         : "0 1px 0 rgba(255, 255, 255, 0.26) inset, 0 1px 2px rgba(6, 78, 59, 0.2)",
   } as const;
+
+  // Redigerbar preparat-merkelapp: samme farger som pillen, men som et faktisk input.
+  const inlinePreparatInputSx = (base: object) =>
+    ({
+      ...base,
+      m: 0,
+      borderWidth: "1px",
+      textAlign: "center",
+      appearance: "none",
+      outline: "none",
+      cursor: "text",
+      minWidth: 0,
+      maxWidth: "100%",
+      fontSize: "0.9em",
+      "&::placeholder": { color: "inherit", opacity: 0.9 },
+      "&:focus": {
+        borderStyle: "solid",
+        boxShadow: (theme: Theme) =>
+          `0 0 0 2px ${theme.palette.mode === "dark" ? "rgba(148,163,184,0.55)" : "rgba(71,85,105,0.35)"}`,
+      },
+    }) as const;
+
+  // Preparatmerkelappen: redigerbar når siden kobler inn endringen, ellers vanlig tekst.
+  const renderPickedChip = (
+    pickedIndex: number,
+    value: string,
+    base: object,
+    key?: string | number,
+    placeholder?: string,
+  ) => {
+    const onChange = opts?.onPickedPreparatChange;
+    if (!onChange) {
+      return (
+        <Box key={key} component="span" sx={base}>
+          {value}
+        </Box>
+      );
+    }
+    return (
+      <PreparatTokenInput
+        key={key}
+        value={value}
+        placeholder={placeholder}
+        ariaLabel={placeholder ?? `Preparat ${pickedIndex + 1}`}
+        onChange={(next) => onChange(pickedIndex, next)}
+        sx={inlinePreparatInputSx(base)}
+      />
+    );
+  };
 
   // Inline FORMULERING-felt: samme farger som pillen, men som et faktisk input.
   const inlineFormuleringInputSx = (base: object, filled: boolean) =>
@@ -992,11 +1044,7 @@ export function renderContentWithPreparatHighlight(
     const renderChipList = (items: string[]) => {
       if (items.length === 0) return null;
       if (items.length === 1) {
-        return (
-          <Box component="span" sx={pickedPrimarySx}>
-            {items[0]}
-          </Box>
-        );
+        return renderPickedChip(0, items[0], pickedPrimarySx);
       }
 
       return (
@@ -1006,10 +1054,8 @@ export function renderContentWithPreparatHighlight(
             const isSecondLast = idx === items.length - 2;
 
             return (
-              <span key={`${item}-${idx}`}>
-                <Box component="span" sx={pickedPrimarySx}>
-                  {item}
-                </Box>
+              <span key={idx}>
+                {renderPickedChip(idx, item, pickedPrimarySx)}
                 {!isLast && (isSecondLast ? " og " : ", ")}
               </span>
             );
@@ -1029,13 +1075,13 @@ export function renderContentWithPreparatHighlight(
               }
 
               // Otherwise, PREPARAT is the primary slot -> show first picked.
-              return (
-                <Box key={i} component="span" sx={pickedPrimarySx}>
-                  {picked0Value}
-                </Box>
-              );
+              return renderPickedChip(0, picked0Value, pickedPrimarySx, i);
             }
 
+            // Ingen valgt ennå: fritekst kan skrives rett på merkelappen.
+            if (opts?.onPickedPreparatChange) {
+              return renderPickedChip(0, "", placeholderPreparatSx, i, part);
+            }
             return (
               <Box key={i} component="span" sx={placeholderPreparatSx}>
                 {part}
@@ -1047,13 +1093,13 @@ export function renderContentWithPreparatHighlight(
             const picked1 = picked1Value;
 
             if (picked1) {
-              return (
-                <Box key={i} component="span" sx={pickedSecondarySx}>
-                  {picked1}
-                </Box>
-              );
+              return renderPickedChip(1, picked1, pickedSecondarySx, i);
             }
 
+            // Neste ledige plass: bare redigerbar når PREPARAT1 allerede er fylt ut.
+            if (opts?.onPickedPreparatChange && pickedList.length === 1) {
+              return renderPickedChip(1, "", placeholderPreparat1Sx, i, part);
+            }
             return (
               <Box key={i} component="span" sx={placeholderPreparat1Sx}>
                 {part}
