@@ -35,6 +35,7 @@ import {
   getDoseringTokenIndices,
   getFritekstTokenIndices,
   getOptionalGroupCount,
+  getOptionalGroupIndicesWithDosering,
   getTallTokenIndices,
   migrateLegacyClockTallTokens,
   replaceAltGroups,
@@ -758,7 +759,20 @@ export default function StandardTekstPage() {
   const [altByIndex, setAltByIndex] = useState<Record<number, number | null>>({});
   // true per avkryssbar-setning-forekomst ([[...]] eller {{...}}) som er valgt
   // bort før kopiering. Begge variantene deler samme forekomst-teller.
+  // Brukerens egne valg. Mangler en indeks her, gjelder den automatiske regelen under.
   const [optionalRemovedByIndex, setOptionalRemovedByIndex] = useState<Record<number, boolean>>({});
+  // Er det lagt inn 2 eller flere preparater, velges setninger med DOSERING bort automatisk
+  // (f.eks. «(DOSERING FORMULERING daglig)»), siden én dosering ikke gjelder alle.
+  const autoRemovedOptional = useMemo<number[]>(
+    () => (pickedProducts.length >= 2 ? getOptionalGroupIndicesWithDosering(activeTemplateContent) : []),
+    [pickedProducts.length, activeTemplateContent],
+  );
+  // Det som faktisk gjelder: automatikken, overstyrt av det brukeren selv har klikket på.
+  const effectiveOptionalRemoved = useMemo(() => {
+    const out: Record<number, boolean> = {};
+    for (const idx of autoRemovedOptional) out[idx] = true;
+    return { ...out, ...optionalRemovedByIndex };
+  }, [autoRemovedOptional, optionalRemovedByIndex]);
 
   // Malen slik den faktisk blir seende ut ved kopiering: valgte alternativer satt
   // inn, bortvalgte setninger ([[...]] / {{...}}) fjernet. Validering og forekomsttelling må se
@@ -774,10 +788,10 @@ export default function StandardTekstPage() {
     // inneholde alternativ-grupper og tokens som da verken skal telles eller
     // kreves utfylt. Deretter løses de gjenværende alternativ-gruppene opp.
     const afterOptional = replaceOptionalGroups(activeTemplateContent, (idx) =>
-      Boolean(optionalRemovedByIndex[idx]),
+      Boolean(effectiveOptionalRemoved[idx]),
     );
     return replaceAltGroups(afterOptional, (idx) => altByIndex[idx] ?? null);
-  }, [activeTemplateContent, altByIndex, optionalRemovedByIndex]);
+  }, [activeTemplateContent, altByIndex, effectiveOptionalRemoved]);
   const [clockTime, setClockTime] = useState<string>(() => getAutomaticClockTallTime());
   const [clockDay, setClockDay] = useState<ClockTallDay>(() =>
     getAutomaticClockTallDay(getAutomaticClockTallTime()),
@@ -2466,7 +2480,7 @@ export default function StandardTekstPage() {
     // Fjern bortvalgte avkryssbare setninger ([[...]] / {{...}}) FØRST, så indre
     // alternativ-grupper og tokens i en bortvalgt setning ikke resolves eller
     // forskyver forekomst-indeksene til det som faktisk blir med.
-    text = replaceOptionalGroups(text, (idx) => Boolean(optionalRemovedByIndex[idx]));
+    text = replaceOptionalGroups(text, (idx) => Boolean(effectiveOptionalRemoved[idx]));
 
     // Løs opp alternativ-grupper FØR de andre tokenene erstattes – et valgt
     // segment kan selv inneholde f.eks. DATO/PREPARAT1/TALL som må resolves videre.
@@ -3321,10 +3335,13 @@ export default function StandardTekstPage() {
                     },
                     optionalRemoved: (() => {
                       const count = getOptionalGroupCount(activeTemplateContent);
-                      return Array.from({ length: count }, (_, i) => Boolean(optionalRemovedByIndex[i]));
+                      return Array.from({ length: count }, (_, i) => Boolean(effectiveOptionalRemoved[i]));
                     })(),
                     onOptionalToggle: (occurrenceIdx) => {
-                      setOptionalRemovedByIndex((prev) => ({ ...prev, [occurrenceIdx]: !prev[occurrenceIdx] }));
+                      setOptionalRemovedByIndex((prev) => ({
+                        ...prev,
+                        [occurrenceIdx]: !effectiveOptionalRemoved[occurrenceIdx],
+                      }));
                     },
                   },
                 )}
