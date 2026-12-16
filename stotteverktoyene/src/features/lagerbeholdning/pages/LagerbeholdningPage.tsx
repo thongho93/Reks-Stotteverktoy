@@ -93,6 +93,15 @@ import {
 
 const TEAL = "#0E9F8E";
 
+// Gyldige varenumre i en sammenslått gruppe, uten duplikater.
+const varenrIGruppe = (b: VareBeregning): string[] => [...new Set(b.members.map((m) => m.varenr).filter(erVarenr))];
+
+// «2 varenr slått sammen» når gruppen har flere varenumre, ellers «2 preparater slått sammen».
+const sammenslaattLabel = (b: VareBeregning): string => {
+  const antallVnr = varenrIGruppe(b).length;
+  return antallVnr >= 2 ? `${antallVnr} varenr slått sammen` : `${b.members.length} preparater slått sammen`;
+};
+
 // Overføring til standardtekster: tittelen brukes til å matche malen, og nøkkelen
 // deles med StandardTekstPage via sessionStorage (samme mønster som OMEQ →
 // standardtekst). Ved nok dekning (≥ terskel) tilbys disse malene.
@@ -1453,7 +1462,7 @@ export default function LagerbeholdningPage() {
                                 </Box>
                                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                                   {b.merged
-                                    ? `${b.members.length} preparater slått sammen`
+                                    ? `${sammenslaattLabel(b)}${varenrIGruppe(b).length >= 2 ? `: ${varenrIGruppe(b).join(", ")}` : ""}`
                                     : erVarenr(b.varenr)
                                       ? `Varenr ${b.varenr}`
                                       : `${b.antallUttak} uttak`}
@@ -1638,6 +1647,7 @@ export default function LagerbeholdningPage() {
                     !b.merged && b.virkestoff ? b.virkestoff.charAt(0).toUpperCase() + b.virkestoff.slice(1) : null,
                     b.atc ? `ATC ${b.atc}` : null,
                     !b.merged && erVarenr(b.varenr) ? `Varenr ${b.varenr}` : null,
+                    b.merged && varenrIGruppe(b).length > 0 ? `Varenr ${varenrIGruppe(b).join(", ")}` : null,
                     `${b.antallUttak} uttak`,
                     `${formatTall(b.totaltHentet)}${b.enhet ? ` ${b.enhet}` : ""} hentet`,
                     b.sisteUttak ? `siste ${formatDato(b.sisteUttak)}` : null,
@@ -1686,9 +1696,23 @@ export default function LagerbeholdningPage() {
                             <Inventory2OutlinedIcon />
                           </Box>
                           <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="h3" sx={{ m: 0, fontSize: 19, lineHeight: "24px", fontWeight: 600 }}>
-                              {b.varenavn}
-                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                              <Typography variant="h3" sx={{ m: 0, fontSize: 19, lineHeight: "24px", fontWeight: 600 }}>
+                                {b.varenavn}
+                              </Typography>
+                              {b.merged ? (
+                                <Chip
+                                  size="small"
+                                  label={sammenslaattLabel(b)}
+                                  sx={{
+                                    height: 22,
+                                    fontWeight: 600,
+                                    color: dark ? c.dark : c.light,
+                                    backgroundColor: alpha(accent, dark ? 0.18 : 0.12),
+                                  }}
+                                />
+                              ) : null}
+                            </Box>
                             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, fontSize: 13 }}>
                               {metaDeler.join(" · ")}
                             </Typography>
@@ -1806,7 +1830,7 @@ export default function LagerbeholdningPage() {
                       {b.merged ? (
                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
                           <Typography variant="caption" color="text.secondary">
-                            Slått sammen:
+                            Slått sammen ({b.members.length}):
                           </Typography>
                           {b.members.map((m) => (
                             <Chip
