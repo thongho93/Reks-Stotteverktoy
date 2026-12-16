@@ -1,5 +1,22 @@
 [
   {
+    "id": "2026-12-16-2",
+    "date": "2026-12-16",
+    "summary": "Du kan rette preparatnavnet rett i standardteksten, og dosering tas bort automatisk når flere preparater er valgt.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Rett preparatnavnet i teksten",
+        "text": "Klikk på preparatnavnet i en standardtekst for å skrive om det, for eksempel «medisinen din». Du kan også skrive rett i en tom preparatmerkelapp før du har søkt opp noe. Velger du et preparat etterpå, erstatter det teksten du skrev."
+      },
+      {
+        "type": "forbedret",
+        "title": "Dosering følger ikke med ved flere preparater",
+        "text": "Er to eller flere preparater valgt, tas setninger med dosering bort automatisk, siden én dosering ikke gjelder alle. Klikk på setningen hvis du vil ha den med."
+      }
+    ]
+  },
+  {
     "id": "2026-12-16",
     "date": "2026-12-16",
     "summary": "Mangler et preparat i søket, kan du nå melde fra direkte i appen.",
