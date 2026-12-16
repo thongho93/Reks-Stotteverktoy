@@ -767,6 +767,33 @@ export function getOptionalGroupCount(text: string): number {
 }
 
 /**
+ * Indeksene (samme telling som i getOptionalGroupCount) til avkryssbare setninger som
+ * inneholder et DOSERING-felt. Brukes til å velge dem bort automatisk når flere preparater
+ * er lagt inn, siden én felles dosering da ikke stemmer for alle.
+ */
+export function getOptionalGroupIndicesWithDosering(text: string): number[] {
+  if (!text) return [];
+  const re = OPTIONAL_ANY_RE();
+  const hasDosering = (s: string) => /\bDOSERING\d*\b/i.test(s);
+  const indices: number[] = [];
+  let count = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    let inner: string | null = null;
+    if (m[0].startsWith("[[")) {
+      const body = m[0].slice(2, -2);
+      if (body.trim()) inner = body;
+    } else if (m[1] != null && !isReservedBraceToken(m[1]) && m[1].trim()) {
+      inner = m[1];
+    }
+    if (inner === null) continue;
+    if (hasDosering(inner)) indices.push(count);
+    count += 1;
+  }
+  return indices;
+}
+
+/**
  * Fjern bortvalgte avkryssbare setninger og pakk ut resten (uten [[ ]] / {{ }}).
  * Begge variantene håndteres i samme venstre-til-høyre-pass, så forekomst-
  * indeksene stemmer med rekkefølgen render teller dem i. Rydder opp doble
