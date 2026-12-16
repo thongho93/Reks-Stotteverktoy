@@ -68,6 +68,7 @@ import {
   groupByVare,
   slaaSammenGrupper,
   navnLignerVirkestoff,
+  doseTabellOk,
   doseUgyldig,
   parseDose,
   styrkeFaktor,
@@ -1479,20 +1480,24 @@ export default function LagerbeholdningPage() {
                                       size="small"
                                       placeholder="Dose"
                                       value={doseByVare[b.key] ?? ""}
-                                      onChange={(e) =>
-                                        setDoseByVare((prev) => ({ ...prev, [b.key]: e.target.value }))
-                                      }
+                                      // Bare tall, maks 100. Ugyldig tasting eller innliming ignoreres.
+                                      onChange={(e) => {
+                                        const verdi = e.target.value;
+                                        if (!doseTabellOk(verdi)) return;
+                                        setDoseByVare((prev) => ({ ...prev, [b.key]: verdi }));
+                                      }}
                                       inputRef={(el: HTMLInputElement | null) => {
                                         doseInputRefs.current[b.key] = el;
                                       }}
                                       error={doseUgyldig(doseByVare[b.key])}
                                       title={
                                         doseUgyldig(doseByVare[b.key])
-                                          ? "Skriv et tall, f.eks. 1, 0,5, 1/2 eller ½"
+                                          ? "Skriv et tall fra 0 til 100, f.eks. 1 eller 0,5"
                                           : undefined
                                       }
                                       inputProps={{
                                         inputMode: "decimal",
+                                        maxLength: 6,
                                         "aria-label": `Dose for ${b.varenavn}`,
                                       }}
                                       sx={{
