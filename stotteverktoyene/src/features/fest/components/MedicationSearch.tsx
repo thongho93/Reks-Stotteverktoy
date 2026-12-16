@@ -14,7 +14,7 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 
-import { DEV_ADMIN, useAuthUser } from "../../../app/auth/useAuthUser";
+import { useAuthUser } from "../../../app/auth/useAuthUser";
 import { useFeedbackUser } from "../../feedback/hooks/useFeedbackUser";
 import ReportMissingProductDialog from "./ReportMissingProductDialog";
 import { customProductsApi, type CustomProduct } from "../services/customProductsApi";
@@ -597,7 +597,7 @@ export default function MedicationSearch({
   const { user, isAdmin, firstName } = useAuthUser();
   // Innlogget bruker kan melde fra til eier om et preparat som mangler. Eier legger det inn selv.
   const { user: feedbackUser, firstName: feedbackFirstName, isOwner } = useFeedbackUser();
-  const canReport = Boolean(feedbackUser) && (!isOwner || DEV_ADMIN);
+  const canReport = Boolean(feedbackUser) && !isOwner;
   const [reportOpen, setReportOpen] = useState(false);
   const [reportSent, setReportSent] = useState(false);
   const deferredQuery = useDeferredValue(query);
