@@ -17,6 +17,9 @@ import { alpha } from "@mui/material/styles";
 
 const SPREADSHEET_EDIT_URL =
   "https://docs.google.com/spreadsheets/d/1rBMivx3lHY4CKrFev_On__YVendKv6O7i_Zzcoy9QYg/edit?gid=1369769996#gid=1369769996";
+import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { customProductsApi, type CustomProduct } from "../services/customProductsApi";
+import AddProductDialog from "./AddProductDialog";
 import { festToSearchIndex } from "../mappers/festToSearchIndex";
 import { pimToSearchIndex } from "../mappers/pimToSearchIndex";
 import type { SearchIndexItem } from "../../../utils/types";
@@ -360,7 +363,9 @@ const finalizeMed = (input: {
   };
 };
 
-const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRaw: any[]): Med[] => {
+const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRawBase: any[], customRaw: CustomProduct[] = []): Med[] => {
+  // Varenumre lagt inn i appen behandles som HV-produkter (samme felter og søkeoppførsel).
+  const hvRaw = [...hvRawBase, ...customRaw];
   const festIndex: SearchIndexItem[] = festToSearchIndex(
     festRaw.map((m) => ({
       id: String(m.id),
@@ -397,7 +402,7 @@ const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRaw: any[]): Med[
     hvRaw.map((p) => ({
       farmaloggNumber: String(p.farmaloggNumber),
       name: p.name ?? undefined,
-      nameFormStrength: p.name ?? undefined,
+      nameFormStrength: (p as { nameFormStrength?: string }).nameFormStrength || p.name || undefined,
       atc: (p as any).atc ?? undefined,
       substance:
         (p as any).virkestoff ??
@@ -541,16 +546,24 @@ export const loadMedicationItems = () => {
       import("../meds.json"),
       fetchJsonArray<any>("/data/pimProducts.json"),
       import("./hvProducts.json"),
-    ]).then(([festModule, pimRows, hvModule]) =>
+      // Mangler innlogging eller tilgang, bruker vi katalogen uten egne varenumre.
+      customProductsApi.fetchAll().catch((): CustomProduct[] => []),
+    ]).then(([festModule, pimRows, hvModule, customRows]) =>
       buildMedicationItems(
         Array.isArray(festModule.default) ? festModule.default : [],
         Array.isArray(pimRows) ? pimRows : [],
-        Array.isArray(hvModule.default) ? hvModule.default : []
+        Array.isArray(hvModule.default) ? hvModule.default : [],
+        customRows
       )
     );
   }
 
   return medicationItemsPromise;
+};
+
+/** Neste loadMedicationItems henter katalogen på nytt (etter at et varenummer er lagt til). */
+const invalidateMedicationItems = () => {
+  medicationItemsPromise = null;
 };
 
 export type { Med };
@@ -581,6 +594,8 @@ export default function MedicationSearch({
   const [query, setQuery] = useState("");
   const queryRef = useRef("");
   const [manualName, setManualName] = useState("");
+  const [addProductOpen, setAddProductOpen] = useState(false);
+  const { user, isAdmin, firstName } = useAuthUser();
   const deferredQuery = useDeferredValue(query);
   const [allItems, setAllItems] = useState<Med[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -1272,8 +1287,40 @@ export default function MedicationSearch({
               </Button>
             </Stack>
           )}
+
+          {noHitsForLikelyIdSearch && isAdmin && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => setAddProductOpen(true)}
+              sx={{ mt: 1, textTransform: "none" }}
+            >
+              Legg varenummer {normalizedQueryDigits} til i katalogen
+            </Button>
+          )}
         </Box>
       )}
+
+      <AddProductDialog
+        open={addProductOpen}
+        initialVnr={normalizedQueryDigits}
+        catalog={allItems}
+        onClose={() => setAddProductOpen(false)}
+        onCreate={async (product) => {
+          await customProductsApi.create(product, {
+            uid: user?.uid ?? null,
+            name: (firstName ?? "").trim() || user?.displayName?.trim() || null,
+          });
+          // Andre sider henter katalogen på nytt neste gang; her legger vi bare til den nye varen.
+          invalidateMedicationItems();
+          const [created] = buildMedicationItems([], [], [], [product]);
+          setAddProductOpen(false);
+          if (created) {
+            setAllItems((prev) => [...prev.filter((m) => m.id !== created.id), created]);
+            pickResult(created);
+          }
+        }}
+      />
 
       <Popper
         open={!isLoadingData && !loadError && open && results.length > 0}

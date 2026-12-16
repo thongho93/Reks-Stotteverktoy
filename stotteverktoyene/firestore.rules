@@ -305,6 +305,39 @@ service cloud.firestore {
       }
     }
 
+    // Varenumre lagt inn av administratorer i appen (utenfor PIM, FEST og HV-regnearket).
+    // Dokument-id er varenummeret. Kan bare opprettes én gang; felt som identifiserer varen kan
+    // ikke endres senere.
+    match /customProducts/{vnr} {
+      function validCustomProduct() {
+        let d = request.resource.data;
+        return d.farmaloggNumber is string && d.farmaloggNumber == vnr
+          && vnr.matches('^[0-9]{4,9}$')
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 200
+          && d.nameFormStrength is string && d.nameFormStrength.size() <= 300
+          && d.atc is string && d.atc.size() <= 20
+          && d.virkestoff is string && d.virkestoff.size() <= 200
+          && d.produsent is string && d.produsent.size() <= 200
+          && d.reseptgruppe is string && d.reseptgruppe.size() <= 5;
+      }
+
+      allow read: if isActiveMember();
+      allow create: if isAdmin()
+        && validCustomProduct()
+        && request.resource.data.keys().hasOnly([
+          "farmaloggNumber", "name", "nameFormStrength", "atc", "virkestoff", "produsent",
+          "reseptgruppe", "createdAt", "createdByUid", "createdByName"
+        ])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdByUid == request.auth.uid;
+      allow update: if isAdmin()
+        && validCustomProduct()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "name", "nameFormStrength", "atc", "virkestoff", "produsent", "reseptgruppe"
+        ]);
+      allow delete: if isAdmin();
+    }
+
     // Owners
     match /owners/{uid} {
       allow read: if isAdmin();
