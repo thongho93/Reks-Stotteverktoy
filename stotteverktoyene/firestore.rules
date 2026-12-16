@@ -656,7 +656,7 @@ service cloud.firestore {
           && request.resource.data.message is string
           && request.resource.data.message.size() > 0
           && request.resource.data.message.size() <= 2000
-          && request.resource.data.category in ["bug", "feature"]
+          && request.resource.data.category in ["bug", "feature", "preparat"]
           && request.resource.data.pagePath is string
           && request.resource.data.status == "ikke_behandlet"
           && request.resource.data.ownerReply == ""

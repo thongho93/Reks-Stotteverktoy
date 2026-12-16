@@ -3,6 +3,7 @@ import { Alert, Box, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import BugReportRoundedIcon from "@mui/icons-material/BugReportRounded";
 import LightbulbRoundedIcon from "@mui/icons-material/LightbulbRounded";
+import MedicationRoundedIcon from "@mui/icons-material/MedicationRounded";
 
 import {
   FEEDBACK_STATUS_COLOR,
@@ -57,7 +58,8 @@ export function PersonalDataWarning({ text }: { text: string }) {
 /** Type innspill: feil eller ønske. */
 export function CategoryChip({ category }: { category: FeedbackCategory }) {
   const isBug = category === "bug";
-  const color = isBug ? "#DC2626" : "#F59E0B";
+  const isProduct = category === "preparat";
+  const color = isBug ? "#DC2626" : isProduct ? "#0E9F8E" : "#F59E0B";
   const readable = useReadableColor();
 
   return (
@@ -76,7 +78,13 @@ export function CategoryChip({ category }: { category: FeedbackCategory }) {
         bgcolor: alpha(color, 0.14),
       }}
     >
-      {isBug ? <BugReportRoundedIcon sx={{ fontSize: 15 }} /> : <LightbulbRoundedIcon sx={{ fontSize: 15 }} />}
+      {isBug ? (
+        <BugReportRoundedIcon sx={{ fontSize: 15 }} />
+      ) : isProduct ? (
+        <MedicationRoundedIcon sx={{ fontSize: 15 }} />
+      ) : (
+        <LightbulbRoundedIcon sx={{ fontSize: 15 }} />
+      )}
       {feedbackCategoryLabel(category).replace("Feil / bug", "Feil").replace("Ny funksjon", "Ønske")}
     </Box>
   );

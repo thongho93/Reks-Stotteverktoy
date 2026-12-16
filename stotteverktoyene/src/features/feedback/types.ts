@@ -1,6 +1,8 @@
 export const FEEDBACK_CATEGORIES = [
   { value: "bug", label: "Feil / bug" },
   { value: "feature", label: "Ny funksjon" },
+  // Meldt fra preparatsøket når et preparat mangler i katalogen. Sendes ikke fra innspillskjemaet.
+  { value: "preparat", label: "Mangler preparat" },
 ] as const;
 
 /**

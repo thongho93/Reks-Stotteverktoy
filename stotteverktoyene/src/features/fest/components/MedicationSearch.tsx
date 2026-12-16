@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   ClickAwayListener,
-  Link,
   List,
   ListItemButton,
   ListItemText,
@@ -15,9 +14,9 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 
-const SPREADSHEET_EDIT_URL =
-  "https://docs.google.com/spreadsheets/d/1rBMivx3lHY4CKrFev_On__YVendKv6O7i_Zzcoy9QYg/edit?gid=1369769996#gid=1369769996";
-import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { DEV_ADMIN, useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../../feedback/hooks/useFeedbackUser";
+import ReportMissingProductDialog from "./ReportMissingProductDialog";
 import { customProductsApi, type CustomProduct } from "../services/customProductsApi";
 import AddProductDialog from "./AddProductDialog";
 import { festToSearchIndex } from "../mappers/festToSearchIndex";
@@ -596,6 +595,11 @@ export default function MedicationSearch({
   const [manualName, setManualName] = useState("");
   const [addProductOpen, setAddProductOpen] = useState(false);
   const { user, isAdmin, firstName } = useAuthUser();
+  // Innlogget bruker kan melde fra til eier om et preparat som mangler. Eier legger det inn selv.
+  const { user: feedbackUser, firstName: feedbackFirstName, isOwner } = useFeedbackUser();
+  const canReport = Boolean(feedbackUser) && (!isOwner || DEV_ADMIN);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportSent, setReportSent] = useState(false);
   const deferredQuery = useDeferredValue(query);
   const [allItems, setAllItems] = useState<Med[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -1063,6 +1067,7 @@ export default function MedicationSearch({
 
   useEffect(() => {
     setManualName("");
+    setReportSent(false);
   }, [deferredQuery]);
 
   useEffect(() => {
@@ -1239,13 +1244,15 @@ export default function MedicationSearch({
       {!isLoadingData && !loadError && open && results.length === 0 && deferredQuery.trim().length >= 2 && (
         <Box sx={{ mt: 0.5 }}>
           <Typography variant="body2" color="text.secondary" sx={{ display: "block" }}>
-            <strong>Ingen treff.</strong>{" "}
-            Mangler preparatet?{" "}
-            <Link href={SPREADSHEET_EDIT_URL} target="_blank" rel="noopener noreferrer">
-              Legg det til i regnearket
-            </Link>
-            .
+            <strong>Ingen treff.</strong>
+            {reportSent ? " Takk! Meldingen er sendt til eier." : canReport ? " Mangler preparatet?" : ""}
           </Typography>
+
+          {canReport && !reportSent && (
+            <Button size="small" variant="outlined" onClick={() => setReportOpen(true)} sx={{ mt: 0.75, textTransform: "none" }}>
+              Meld fra til eier
+            </Button>
+          )}
 
           {noHitsForLikelyIdSearch && (
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1, maxWidth: 520 }}>
@@ -1300,6 +1307,29 @@ export default function MedicationSearch({
           )}
         </Box>
       )}
+
+      <ReportMissingProductDialog
+        open={reportOpen}
+        initialQuery={deferredQuery}
+        author={
+          feedbackUser
+            ? {
+                uid: feedbackUser.uid,
+                name:
+                  (feedbackFirstName ?? "").trim() ||
+                  feedbackUser.displayName?.trim() ||
+                  feedbackUser.email?.trim() ||
+                  "Ukjent bruker",
+                email: feedbackUser.email?.trim() ?? "",
+              }
+            : null
+        }
+        onClose={() => setReportOpen(false)}
+        onSent={() => {
+          setReportOpen(false);
+          setReportSent(true);
+        }}
+      />
 
       <AddProductDialog
         open={addProductOpen}
