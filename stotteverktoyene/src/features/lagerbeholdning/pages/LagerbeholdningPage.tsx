@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -57,7 +58,7 @@ import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/style
 import { pageFrameSx } from "../../../app/pageLayout";
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
-import { erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
+import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
 import {
   beregnVare,
   finnGruppeMaal,
@@ -91,6 +92,15 @@ import {
 } from "../../standardtekster/utils/preparat";
 
 const TEAL = "#0E9F8E";
+
+// Gyldige varenumre i en sammenslått gruppe, uten duplikater.
+const varenrIGruppe = (b: VareBeregning): string[] => [...new Set(b.members.map((m) => m.varenr).filter(erVarenr))];
+
+// «2 varenr slått sammen» når gruppen har flere varenumre, ellers «2 preparater slått sammen».
+const sammenslaattLabel = (b: VareBeregning): string => {
+  const antallVnr = varenrIGruppe(b).length;
+  return antallVnr >= 2 ? `${antallVnr} varenr slått sammen` : `${b.members.length} preparater slått sammen`;
+};
 
 // Overføring til standardtekster: tittelen brukes til å matche malen, og nøkkelen
 // deles med StandardTekstPage via sessionStorage (samme mønster som OMEQ →
@@ -506,9 +516,13 @@ export default function LagerbeholdningPage() {
   // urelatert utklippstavleinnhold ikke limes inn ved et uhell.
   const extractUttakBlock = useCallback((text: string): string => {
     const trimmed = text.trim();
-    if (!trimmed || parseUttakInput(trimmed).length === 0) return "";
+    if (!trimmed || !erUttakshistorikk(trimmed)) return "";
     return trimmed;
   }, []);
+
+  // Innliming som ikke ser ut som uttakshistorikk (f.eks. bare et varenummer) avvises med en melding.
+  const [limFeil, setLimFeil] = useState(false);
+  const avvisInnliming = useCallback(() => setLimFeil(true), []);
 
   // Etter en innliming flyttes fokus til første doseringsfelt, så neste steg
   // (oppgi dosering) er klart uten ekstra klikk. Settes ved innliming, utføres
@@ -538,14 +552,19 @@ export default function LagerbeholdningPage() {
     const onPaste = (e: ClipboardEvent) => {
       const mal = e.target as HTMLElement | null;
       if (mal?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-      const blokk = extractUttakBlock(e.clipboardData?.getData("text") ?? "");
-      if (!blokk) return;
+      const tekst = e.clipboardData?.getData("text") ?? "";
+      const blokk = extractUttakBlock(tekst);
+      if (!blokk) {
+        if (tekst.trim()) avvisInnliming();
+        return;
+      }
       e.preventDefault();
+      setLimFeil(false);
       appendUttak(blokk);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [extractUttakBlock, appendUttak]);
+  }, [extractUttakBlock, appendUttak, avvisInnliming]);
 
   const referansedato = useMemo(
     () => fromDateInputValue(referansedatoInput) ?? new Date(),
@@ -1032,6 +1051,12 @@ export default function LagerbeholdningPage() {
               )}
             </Box>
 
+            {limFeil && (
+              <Alert severity="warning" onClose={() => setLimFeil(false)} sx={{ fontSize: 13 }}>
+                Dette ser ikke ut som uttakshistorikk. Kopier uttakslinjene fra Reks (dato, varenr, navn, pakker og mengde), ikke bare varenummeret.
+              </Alert>
+            )}
+
             <Collapse in={!panelLukket} timeout="auto" sx={{ mt: panelLukket ? -2 : 0 }}>
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
 
@@ -1065,7 +1090,10 @@ export default function LagerbeholdningPage() {
                   onPaste={(e) => {
                     e.preventDefault();
                     const blokk = extractUttakBlock(e.clipboardData.getData("text"));
-                    if (blokk) appendUttak(blokk);
+                    if (blokk) {
+                      setLimFeil(false);
+                      appendUttak(blokk);
+                    } else avvisInnliming();
                   }}
                   onFocus={() => setIsUttakFocused(true)}
                   onBlur={() => setIsUttakFocused(false)}
@@ -1081,7 +1109,13 @@ export default function LagerbeholdningPage() {
               inputRef={uttakInputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onPaste={() => {
+              onPaste={(e) => {
+                if (!extractUttakBlock(e.clipboardData.getData("text"))) {
+                  e.preventDefault();
+                  avvisInnliming();
+                  return;
+                }
+                setLimFeil(false);
                 pendingDoseFocusRef.current = true;
               }}
               onFocus={() => setIsUttakFocused(true)}
@@ -1428,7 +1462,7 @@ export default function LagerbeholdningPage() {
                                 </Box>
                                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                                   {b.merged
-                                    ? `${b.members.length} preparater slått sammen`
+                                    ? `${sammenslaattLabel(b)}${varenrIGruppe(b).length >= 2 ? `: ${varenrIGruppe(b).join(", ")}` : ""}`
                                     : erVarenr(b.varenr)
                                       ? `Varenr ${b.varenr}`
                                       : `${b.antallUttak} uttak`}
@@ -1613,6 +1647,7 @@ export default function LagerbeholdningPage() {
                     !b.merged && b.virkestoff ? b.virkestoff.charAt(0).toUpperCase() + b.virkestoff.slice(1) : null,
                     b.atc ? `ATC ${b.atc}` : null,
                     !b.merged && erVarenr(b.varenr) ? `Varenr ${b.varenr}` : null,
+                    b.merged && varenrIGruppe(b).length > 0 ? `Varenr ${varenrIGruppe(b).join(", ")}` : null,
                     `${b.antallUttak} uttak`,
                     `${formatTall(b.totaltHentet)}${b.enhet ? ` ${b.enhet}` : ""} hentet`,
                     b.sisteUttak ? `siste ${formatDato(b.sisteUttak)}` : null,
@@ -1661,9 +1696,23 @@ export default function LagerbeholdningPage() {
                             <Inventory2OutlinedIcon />
                           </Box>
                           <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="h3" sx={{ m: 0, fontSize: 19, lineHeight: "24px", fontWeight: 600 }}>
-                              {b.varenavn}
-                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                              <Typography variant="h3" sx={{ m: 0, fontSize: 19, lineHeight: "24px", fontWeight: 600 }}>
+                                {b.varenavn}
+                              </Typography>
+                              {b.merged ? (
+                                <Chip
+                                  size="small"
+                                  label={sammenslaattLabel(b)}
+                                  sx={{
+                                    height: 22,
+                                    fontWeight: 600,
+                                    color: dark ? c.dark : c.light,
+                                    backgroundColor: alpha(accent, dark ? 0.18 : 0.12),
+                                  }}
+                                />
+                              ) : null}
+                            </Box>
                             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, fontSize: 13 }}>
                               {metaDeler.join(" · ")}
                             </Typography>
@@ -1781,7 +1830,7 @@ export default function LagerbeholdningPage() {
                       {b.merged ? (
                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
                           <Typography variant="caption" color="text.secondary">
-                            Slått sammen:
+                            Slått sammen ({b.members.length}):
                           </Typography>
                           {b.members.map((m) => (
                             <Chip

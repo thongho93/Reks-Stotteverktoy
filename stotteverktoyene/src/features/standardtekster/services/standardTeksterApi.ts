@@ -3,7 +3,9 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   updateDoc,
@@ -12,10 +14,29 @@ import {
   increment,
 } from "firebase/firestore";
 import { db } from "../../../firebase/firebase";
-import type { StandardTekst, UpdateStandardTekstDto } from "../types";
+import type {
+  CreateStandardTekstDto,
+  StandardTekst,
+  StandardTekstFollowUp,
+  StandardTekstProductLink,
+  StandardTekstVersion,
+  UpdateStandardTekstDto,
+} from "../types";
 import { mapDocToStandardTekst } from "../mappers/standardTekstMapper";
 
 const COL_NAME = "Standardtekster";
+
+/** Hvor mange eldre versjoner som beholdes per standardtekst. */
+export const MAX_STANDARDTEKST_VERSIONS = 30;
+
+const versionsRef = (id: string) => collection(db, COL_NAME, id, "versions");
+
+const toMillis = (value: unknown): number => {
+  if (value && typeof (value as { toMillis?: unknown }).toMillis === "function") {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+};
 
 type StandardTekstActor = {
   uid?: string | null;
@@ -71,15 +92,24 @@ export const standardTeksterApi = {
     await updateDoc(ref, payload);
   },
 
-  async createEmpty(actor?: StandardTekstActor): Promise<StandardTekst> {
-    const colRef = collection(db, COL_NAME);
+  // Egen skriving for koblinger: endrer ikke «sist oppdatert», siden teksten ikke er endret.
+  async setProductLinks(id: string, productLinks: StandardTekstProductLink[]): Promise<void> {
+    await updateDoc(doc(db, COL_NAME, id), { productLinks });
+  },
+
+  // Oppretter en ny standardtekst med ferdig innhold. «Ny standardtekst» lever lokalt i
+  // nettleseren til den lagres, så det blir aldri liggende tomme dokumenter i databasen.
+  async create(
+    dto: CreateStandardTekstDto & { productLinks?: StandardTekstProductLink[] },
+    actor?: StandardTekstActor,
+  ): Promise<StandardTekst> {
     const now = serverTimestamp();
 
-    const newDoc = {
-      title: "Ny standardtekst",
-      category: "",
-      content: "",
-      followUps: [] as const,
+    const newDoc: Record<string, unknown> = {
+      title: dto.title,
+      category: dto.category ?? "",
+      content: dto.content,
+      followUps: dto.followUps ?? [],
       isActive: true,
       updatedAt: now,
       createdAt: now,
@@ -87,21 +117,78 @@ export const standardTeksterApi = {
       createdByName: actor?.name ?? null,
       updatedByUid: actor?.uid ?? null,
       updatedByName: actor?.name ?? null,
-    } as const;
+    };
+    if (dto.productLinks?.length) newDoc.productLinks = dto.productLinks;
 
-    const docRef = await addDoc(colRef, newDoc);
+    const docRef = await addDoc(collection(db, COL_NAME), newDoc);
 
     return {
       id: docRef.id,
-      title: newDoc.title,
-      category: undefined,
-      content: newDoc.content,
-      followUps: [],
+      title: dto.title,
+      category: dto.category || undefined,
+      content: dto.content,
+      followUps: dto.followUps ?? [],
+      productLinks: dto.productLinks?.length ? dto.productLinks : undefined,
       isActive: true,
       createdByName: actor?.name ?? undefined,
       updatedByName: actor?.name ?? undefined,
       updatedAt: new Date(),
     };
+  },
+
+  // --- Versjonshistorikk ---------------------------------------------------------------
+  // Eldre versjoner ligger under Standardtekster/{id}/versions. De er et sikkerhetsnett:
+  // klienten skriver dem rett før en endring lagres, og de eldste ryddes bort etter hvert.
+
+  /** Legger tilstanden `prev` i historikken. Feiler stille for kalleren: lagring skal ikke stoppe av dette. */
+  async archiveVersion(prev: StandardTekst, uid: string): Promise<void> {
+    const col = versionsRef(prev.id);
+    await addDoc(col, {
+      title: prev.title,
+      category: prev.category ?? "",
+      content: prev.content,
+      followUps: (prev.followUps ?? []).map((f) => ({ id: f.id, label: f.label })),
+      updatedAtMs: prev.updatedAt instanceof Date ? prev.updatedAt.getTime() : 0,
+      updatedByName: prev.updatedByName ?? null,
+      savedAt: serverTimestamp(),
+      savedAtMs: Date.now(),
+      writtenByUid: uid,
+    });
+    const newest = await getDocs(query(col, orderBy("savedAtMs", "desc"), limit(MAX_STANDARDTEKST_VERSIONS + 1)));
+    if (newest.size > MAX_STANDARDTEKST_VERSIONS) {
+      await deleteDoc(newest.docs[newest.docs.length - 1].ref);
+    }
+  },
+
+  /** De siste versjonene av en standardtekst, nyeste først. */
+  async listVersions(id: string): Promise<StandardTekstVersion[]> {
+    const snap = await getDocs(
+      query(versionsRef(id), orderBy("savedAtMs", "desc"), limit(MAX_STANDARDTEKST_VERSIONS)),
+    );
+    const out: StandardTekstVersion[] = [];
+    snap.docs.forEach((item) => {
+      const data = item.data() as Record<string, unknown>;
+      if (typeof data.title !== "string" || typeof data.content !== "string") return;
+      const followUps: StandardTekstFollowUp[] = Array.isArray(data.followUps)
+        ? (data.followUps as unknown[]).flatMap((f) => {
+            const row = f as { id?: unknown; label?: unknown };
+            return typeof row?.id === "string" && typeof row?.label === "string"
+              ? [{ id: row.id, label: row.label }]
+              : [];
+          })
+        : [];
+      out.push({
+        id: item.id,
+        title: data.title,
+        category: typeof data.category === "string" ? data.category : "",
+        content: data.content,
+        followUps,
+        updatedAtMs: typeof data.updatedAtMs === "number" ? data.updatedAtMs : 0,
+        updatedByName: typeof data.updatedByName === "string" ? data.updatedByName : undefined,
+        savedAtMs: typeof data.savedAtMs === "number" ? data.savedAtMs : toMillis(data.savedAt),
+      });
+    });
+    return out;
   },
 
   async remove(id: string): Promise<void> {

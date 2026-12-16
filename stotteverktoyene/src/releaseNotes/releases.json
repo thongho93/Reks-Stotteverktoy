@@ -1,5 +1,44 @@
 [
   {
+    "id": "2026-12-16",
+    "date": "2026-12-16",
+    "summary": "Mangler et preparat i søket, kan du nå melde fra direkte i appen.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Meld fra om manglende preparat",
+        "text": "Finner du ikke et preparat, trykker du «Meld fra til eier» under «Ingen treff». Du oppgir varenummer eller navn, og saken dukker opp under Innspill, så du kan følge den. Ikke skriv personopplysninger om kunder."
+      }
+    ]
+  },
+  {
+    "id": "2026-12-15",
+    "date": "2026-12-15",
+    "summary": "Lagerbeholdning er enklere å bruke med mange legemidler, Standardtekster kan knyttes til preparat, og Rutiner er ombygd med lesemodus, flytting og tryggere lagring.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Lagerbeholdning med mange legemidler",
+        "text": "Lim inn uttakshistorikk fra utklipp, og fjern linjer du ikke vil ha med i beregningen. Panelet og kortene kan legges sammen, «Slå sammen» er alltid synlig, og du får varsel om uttak som ligger utenfor beregningen. Et enkelt varenummer kan ikke limes inn, bare uttakshistorikk."
+      },
+      {
+        "type": "nytt",
+        "title": "Standardtekster knyttet til preparat",
+        "text": "Søker du opp et preparat, vises tekstene som er knyttet til det øverst i listen, over favorittene. Administratorer kobler preparater til en tekst under «Knyttet til preparat»."
+      },
+      {
+        "type": "forbedret",
+        "title": "Flere forbedringer i preparatnavn og kopiering",
+        "text": "Produsent og Størrelse slås av igjen etter at du har kopiert teksten. Grazax, Itulazax og Acarizax overføres bare med merkenavnet, og «mikrog» skrives som «mcg» i preparatnavn."
+      },
+      {
+        "type": "forbedret",
+        "title": "Produkt og råd og Rutiner",
+        "text": "Rutiner åpnes i lesemodus (trykk Rediger for å skrive). Du kan dra rutinene for å flytte dem, folde sammen undersider og hente tilbake en eldre tekst under Versjonshistorikk. Du ser når en kollega redigerer samme rutine, og søketreff markeres i teksten. Oversikt og Rutiner står først i Produkt og råd."
+      }
+    ]
+  },
+  {
     "id": "2026-12-13",
     "date": "2026-12-13",
     "summary": "Det er blitt enklere å følge og støtte innspill i Innspill.",

@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   ClickAwayListener,
-  Link,
   List,
   ListItemButton,
   ListItemText,
@@ -15,8 +14,11 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 
-const SPREADSHEET_EDIT_URL =
-  "https://docs.google.com/spreadsheets/d/1rBMivx3lHY4CKrFev_On__YVendKv6O7i_Zzcoy9QYg/edit?gid=1369769996#gid=1369769996";
+import { useAuthUser } from "../../../app/auth/useAuthUser";
+import { useFeedbackUser } from "../../feedback/hooks/useFeedbackUser";
+import ReportMissingProductDialog from "./ReportMissingProductDialog";
+import { customProductsApi, type CustomProduct } from "../services/customProductsApi";
+import AddProductDialog from "./AddProductDialog";
 import { festToSearchIndex } from "../mappers/festToSearchIndex";
 import { pimToSearchIndex } from "../mappers/pimToSearchIndex";
 import type { SearchIndexItem } from "../../../utils/types";
@@ -360,7 +362,9 @@ const finalizeMed = (input: {
   };
 };
 
-const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRaw: any[]): Med[] => {
+const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRawBase: any[], customRaw: CustomProduct[] = []): Med[] => {
+  // Varenumre lagt inn i appen behandles som HV-produkter (samme felter og søkeoppførsel).
+  const hvRaw = [...hvRawBase, ...customRaw];
   const festIndex: SearchIndexItem[] = festToSearchIndex(
     festRaw.map((m) => ({
       id: String(m.id),
@@ -397,7 +401,7 @@ const buildMedicationItems = (festRaw: any[], pimRaw: any[], hvRaw: any[]): Med[
     hvRaw.map((p) => ({
       farmaloggNumber: String(p.farmaloggNumber),
       name: p.name ?? undefined,
-      nameFormStrength: p.name ?? undefined,
+      nameFormStrength: (p as { nameFormStrength?: string }).nameFormStrength || p.name || undefined,
       atc: (p as any).atc ?? undefined,
       substance:
         (p as any).virkestoff ??
@@ -541,16 +545,24 @@ export const loadMedicationItems = () => {
       import("../meds.json"),
       fetchJsonArray<any>("/data/pimProducts.json"),
       import("./hvProducts.json"),
-    ]).then(([festModule, pimRows, hvModule]) =>
+      // Mangler innlogging eller tilgang, bruker vi katalogen uten egne varenumre.
+      customProductsApi.fetchAll().catch((): CustomProduct[] => []),
+    ]).then(([festModule, pimRows, hvModule, customRows]) =>
       buildMedicationItems(
         Array.isArray(festModule.default) ? festModule.default : [],
         Array.isArray(pimRows) ? pimRows : [],
-        Array.isArray(hvModule.default) ? hvModule.default : []
+        Array.isArray(hvModule.default) ? hvModule.default : [],
+        customRows
       )
     );
   }
 
   return medicationItemsPromise;
+};
+
+/** Neste loadMedicationItems henter katalogen på nytt (etter at et varenummer er lagt til). */
+const invalidateMedicationItems = () => {
+  medicationItemsPromise = null;
 };
 
 export type { Med };
@@ -581,6 +593,13 @@ export default function MedicationSearch({
   const [query, setQuery] = useState("");
   const queryRef = useRef("");
   const [manualName, setManualName] = useState("");
+  const [addProductOpen, setAddProductOpen] = useState(false);
+  const { user, isAdmin, firstName } = useAuthUser();
+  // Innlogget bruker kan melde fra til eier om et preparat som mangler. Eier legger det inn selv.
+  const { user: feedbackUser, firstName: feedbackFirstName, isOwner } = useFeedbackUser();
+  const canReport = Boolean(feedbackUser) && !isOwner;
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportSent, setReportSent] = useState(false);
   const deferredQuery = useDeferredValue(query);
   const [allItems, setAllItems] = useState<Med[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -1048,6 +1067,7 @@ export default function MedicationSearch({
 
   useEffect(() => {
     setManualName("");
+    setReportSent(false);
   }, [deferredQuery]);
 
   useEffect(() => {
@@ -1224,13 +1244,15 @@ export default function MedicationSearch({
       {!isLoadingData && !loadError && open && results.length === 0 && deferredQuery.trim().length >= 2 && (
         <Box sx={{ mt: 0.5 }}>
           <Typography variant="body2" color="text.secondary" sx={{ display: "block" }}>
-            <strong>Ingen treff.</strong>{" "}
-            Mangler preparatet?{" "}
-            <Link href={SPREADSHEET_EDIT_URL} target="_blank" rel="noopener noreferrer">
-              Legg det til i regnearket
-            </Link>
-            .
+            <strong>Ingen treff.</strong>
+            {reportSent ? " Takk! Meldingen er sendt til eier." : canReport ? " Mangler preparatet?" : ""}
           </Typography>
+
+          {canReport && !reportSent && (
+            <Button size="small" variant="outlined" onClick={() => setReportOpen(true)} sx={{ mt: 0.75, textTransform: "none" }}>
+              Meld fra til eier
+            </Button>
+          )}
 
           {noHitsForLikelyIdSearch && (
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1, maxWidth: 520 }}>
@@ -1272,8 +1294,63 @@ export default function MedicationSearch({
               </Button>
             </Stack>
           )}
+
+          {noHitsForLikelyIdSearch && isAdmin && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => setAddProductOpen(true)}
+              sx={{ mt: 1, textTransform: "none" }}
+            >
+              Legg varenummer {normalizedQueryDigits} til i katalogen
+            </Button>
+          )}
         </Box>
       )}
+
+      <ReportMissingProductDialog
+        open={reportOpen}
+        initialQuery={deferredQuery}
+        author={
+          feedbackUser
+            ? {
+                uid: feedbackUser.uid,
+                name:
+                  (feedbackFirstName ?? "").trim() ||
+                  feedbackUser.displayName?.trim() ||
+                  feedbackUser.email?.trim() ||
+                  "Ukjent bruker",
+                email: feedbackUser.email?.trim() ?? "",
+              }
+            : null
+        }
+        onClose={() => setReportOpen(false)}
+        onSent={() => {
+          setReportOpen(false);
+          setReportSent(true);
+        }}
+      />
+
+      <AddProductDialog
+        open={addProductOpen}
+        initialVnr={normalizedQueryDigits}
+        catalog={allItems}
+        onClose={() => setAddProductOpen(false)}
+        onCreate={async (product) => {
+          await customProductsApi.create(product, {
+            uid: user?.uid ?? null,
+            name: (firstName ?? "").trim() || user?.displayName?.trim() || null,
+          });
+          // Andre sider henter katalogen på nytt neste gang; her legger vi bare til den nye varen.
+          invalidateMedicationItems();
+          const [created] = buildMedicationItems([], [], [], [product]);
+          setAddProductOpen(false);
+          if (created) {
+            setAllItems((prev) => [...prev.filter((m) => m.id !== created.id), created]);
+            pickResult(created);
+          }
+        }}
+      />
 
       <Popper
         open={!isLoadingData && !loadError && open && results.length > 0}

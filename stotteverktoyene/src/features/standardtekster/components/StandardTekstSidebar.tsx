@@ -47,7 +47,13 @@ type Props = {
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   onMoveFavorite: (draggedId: string, targetId: string, position: "before" | "after") => void;
+  // Tekster som er knyttet til et av de valgte preparatene. Vises øverst, over favorittene.
+  recommendedIds?: string[];
+  // Valg fra anbefalingen beholder de valgte preparatene (ellers nullstilles de ved nytt valg).
+  onSelectRecommended?: (id: string) => void;
 };
+
+const RECOMMENDED_GROUP = "Anbefalt for valgt preparat";
 
 function stableHash(input: string) {
   // djb2-ish hash for stable distribution
@@ -93,6 +99,7 @@ function getCategoryMarkerColor(category: string, colorMap: Map<string, string>)
   if (!c) return "#9E9E9E";
   const lower = c.toLowerCase();
   if (lower === "favoritter") return "#F9A825";
+  if (c === RECOMMENDED_GROUP) return "#42C18D";
   if (lower === "uten kategori") return "#78909C";
   return colorMap.get(lower) ?? "#9E9E9E";
 }
@@ -132,6 +139,8 @@ export default function StandardTekstSidebar({
   favorites,
   onToggleFavorite: toggleFavorite,
   onMoveFavorite: moveFavoriteTo,
+  recommendedIds = [],
+  onSelectRecommended,
 }: Props) {
   const { user } = useAuthUser();
 
@@ -261,13 +270,19 @@ export default function StandardTekstSidebar({
         return a.category.localeCompare(b.category, "nb");
       });
 
-    // Favorites group always on top (if any)
-    if (favoriteItems.length > 0) {
-      return [{ category: "Favoritter", items: favoriteItems }, ...categoryGroups];
-    }
+    const recommendedItems = isSearching
+      ? []
+      : sortedItems.filter((it) => recommendedIds.includes(it.id));
 
-    return categoryGroups;
-  }, [sortedItems, favorites, isSearching, search]);
+    // Anbefalte tekster øverst, deretter favoritter
+    return [
+      ...(recommendedItems.length > 0
+        ? [{ category: RECOMMENDED_GROUP, items: recommendedItems }]
+        : []),
+      ...(favoriteItems.length > 0 ? [{ category: "Favoritter", items: favoriteItems }] : []),
+      ...categoryGroups,
+    ];
+  }, [sortedItems, favorites, isSearching, search, recommendedIds]);
 
   const toggleCategory = (category: string) => {
     setExpandedCategories((prev) => {
@@ -345,9 +360,13 @@ export default function StandardTekstSidebar({
     return buildCategoryColorMap(cats);
   }, [visibleItems]);
 
-  const selectStandardTekst = (item: StandardTekst) => {
+  const selectStandardTekst = (item: StandardTekst, fromRecommended = false) => {
     logUsage("standardtekst_open", { standardtekstId: item.id });
 
+    if (fromRecommended && onSelectRecommended) {
+      onSelectRecommended(item.id);
+      return;
+    }
     setSelectedId(item.id);
   };
 
@@ -368,7 +387,7 @@ export default function StandardTekstSidebar({
     prevSelectedIdRef.current = selectedId;
 
     for (const g of groupedByCategory) {
-      if (hiddenCategories[g.category]) continue;
+      if (hiddenCategories[g.category] || g.category === RECOMMENDED_GROUP) continue;
       if (g.items.some((x) => x.id === selectedId)) {
         setExpandedCategories((prev) => ({
           ...prev,
@@ -569,7 +588,8 @@ export default function StandardTekstSidebar({
                         Skjult
                       </Typography>
                     ) : (
-                      group.category !== "Favoritter" && (
+                      group.category !== "Favoritter" &&
+                      group.category !== RECOMMENDED_GROUP && (
                         <Tooltip title="Skjul kategori" placement="top" arrow>
                           <IconButton
                             size="small"
@@ -588,6 +608,7 @@ export default function StandardTekstSidebar({
                     <Box className={styles.groupItems}>
                       {group.items.map((it) => {
                         const isFavoritesGroup = group.category === "Favoritter" && !isSearching;
+                        const isRecommendedGroup = group.category === RECOMMENDED_GROUP;
                         const isFavorite = favorites.includes(it.id);
                         const dropPosition =
                           favoriteDropTarget?.id === it.id ? favoriteDropTarget.position : null;
@@ -627,7 +648,7 @@ export default function StandardTekstSidebar({
                               type="button"
                               className={styles.listItemTitle}
                               aria-current={it.id === selectedId ? "true" : undefined}
-                              onClick={() => selectStandardTekst(it)}
+                              onClick={() => selectStandardTekst(it, isRecommendedGroup)}
                             >
                               {it.title}
                               {it.isActive === false && (

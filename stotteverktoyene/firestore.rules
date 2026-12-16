@@ -275,6 +275,67 @@ service cloud.firestore {
     match /Standardtekster/{docId} {
       allow read: if true;
       allow create, update, delete: if isAdmin();
+
+      // Eldre versjoner av teksten (historikk). Skrives av klienten rett før en endring lagres,
+      // de eldste slettes når det blir mer enn 30. Kan bare leses og skrives av administratorer
+      // og kan ikke endres etter opprettelse.
+      match /versions/{versionId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          && request.resource.data.keys().hasOnly([
+            "title", "category", "content", "followUps", "updatedAtMs", "updatedByName",
+            "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.keys().hasAll([
+            "title", "category", "content", "followUps", "updatedAtMs", "updatedByName",
+            "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 500
+          && request.resource.data.category is string && request.resource.data.category.size() <= 200
+          && request.resource.data.content is string && request.resource.data.content.size() <= 100000
+          && request.resource.data.followUps is list && request.resource.data.followUps.size() <= 50
+          && request.resource.data.updatedAtMs is number
+          && (request.resource.data.updatedByName == null
+            || (request.resource.data.updatedByName is string && request.resource.data.updatedByName.size() <= 200))
+          && request.resource.data.savedAt == request.time
+          && request.resource.data.savedAtMs is number
+          && request.resource.data.writtenByUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Varenumre lagt inn av administratorer i appen (utenfor PIM, FEST og HV-regnearket).
+    // Dokument-id er varenummeret. Kan bare opprettes én gang; felt som identifiserer varen kan
+    // ikke endres senere.
+    match /customProducts/{vnr} {
+      function validCustomProduct() {
+        let d = request.resource.data;
+        return d.farmaloggNumber is string && d.farmaloggNumber == vnr
+          && vnr.matches('^[0-9]{4,9}$')
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 200
+          && d.nameFormStrength is string && d.nameFormStrength.size() <= 300
+          && d.atc is string && d.atc.size() <= 20
+          && d.virkestoff is string && d.virkestoff.size() <= 200
+          && d.produsent is string && d.produsent.size() <= 200
+          && d.reseptgruppe is string && d.reseptgruppe.size() <= 5;
+      }
+
+      allow read: if isActiveMember();
+      allow create: if isAdmin()
+        && validCustomProduct()
+        && request.resource.data.keys().hasOnly([
+          "farmaloggNumber", "name", "nameFormStrength", "atc", "virkestoff", "produsent",
+          "reseptgruppe", "createdAt", "createdByUid", "createdByName"
+        ])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdByUid == request.auth.uid;
+      allow update: if isAdmin()
+        && validCustomProduct()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "name", "nameFormStrength", "atc", "virkestoff", "produsent", "reseptgruppe"
+        ]);
+      allow delete: if isAdmin();
     }
 
     // Owners
@@ -418,7 +479,88 @@ service cloud.firestore {
       allow delete: if isActiveMember();
     }
 
-    // Delt rutiner for alle innloggede
+    // Rutiner: ett dokument per rutine, delt for alle aktive medlemmer. Strukturen valideres,
+    // så ingen kan lagre vilkårlige felter eller svære dokumenter. writtenByUid må være den
+    // som skriver (revisjonsspor), og updatedAt settes av serveren.
+    match /routineDocs/{docId} {
+      function validRoutineDoc() {
+        let d = request.resource.data;
+        return d.keys().hasOnly([
+            "title", "content", "parentId", "emoji", "order",
+            "updatedAtMs", "updatedByUid", "updatedByName", "updatedAt", "writtenByUid"
+          ])
+          && d.keys().hasAll([
+            "title", "content", "parentId", "emoji", "order",
+            "updatedAtMs", "updatedByUid", "updatedByName", "updatedAt", "writtenByUid"
+          ])
+          && d.title is string && d.title.size() <= 300
+          && d.content is string && d.content.size() <= 500000
+          && (d.parentId == null || (d.parentId is string && d.parentId.size() <= 100))
+          && (d.emoji == null || (d.emoji is string && d.emoji.size() <= 32))
+          && d.order is number
+          && d.updatedAtMs is number
+          && (d.updatedByUid == null || d.updatedByUid is string)
+          && (d.updatedByName == null || (d.updatedByName is string && d.updatedByName.size() <= 200))
+          && d.updatedAt == request.time
+          && d.writtenByUid == request.auth.uid;
+      }
+
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember() && validRoutineDoc();
+      allow delete: if isActiveMember();
+
+      // Eldre versjoner av rutinen (sikkerhetsnett). Skrives av klienten før en tekstendring
+      // lagres, og de eldste slettes når det blir mer enn 30. Kan ikke endres etter opprettelse.
+      match /versions/{versionId} {
+        allow read: if isActiveMember();
+        allow create: if isActiveMember()
+          && request.resource.data.keys().hasOnly([
+            "title", "content", "updatedAtMs", "updatedByName", "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.keys().hasAll([
+            "title", "content", "updatedAtMs", "updatedByName", "savedAt", "savedAtMs", "writtenByUid"
+          ])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 300
+          && request.resource.data.content is string && request.resource.data.content.size() <= 500000
+          && request.resource.data.updatedAtMs is number
+          && (request.resource.data.updatedByName == null
+            || (request.resource.data.updatedByName is string && request.resource.data.updatedByName.size() <= 200))
+          && request.resource.data.savedAt == request.time
+          && request.resource.data.savedAtMs is number
+          && request.resource.data.writtenByUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isActiveMember();
+      }
+    }
+
+    // Hvem som redigerer en rutine akkurat nå. Ett lite dokument per (rutine, bruker), fornyet
+    // mens man redigerer og slettet når man er ferdig. Bare egne dokumenter kan skrives.
+    match /routinePresence/{presenceId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && request.resource.data.keys().hasOnly(["routineId", "uid", "name", "at"])
+        && request.resource.data.keys().hasAll(["routineId", "uid", "name", "at"])
+        && request.resource.data.routineId is string && request.resource.data.routineId.size() <= 100
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() <= 200
+        && request.resource.data.at == request.time
+        && presenceId == request.resource.data.routineId + "__" + request.auth.uid;
+      allow delete: if isActiveMember() && resource.data.uid == request.auth.uid;
+    }
+
+    // Markør for engangsmigreringen fra sharedRoutines/global til routineDocs. Kan bare opprettes
+    // én gang og aldri endres, så migreringen ikke kan kjøres om igjen over nyere endringer.
+    match /routineMeta/{docId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember()
+        && docId == "migration"
+        && request.resource.data.keys().hasOnly(["migratedAt", "migratedBy", "sourceCount"])
+        && request.resource.data.migratedBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Gammel delt rutinesamling (ett dokument). Beholdes som sikkerhetskopi og kilde for
+    // migreringen. Nye klienter bruker routineDocs.
     match /sharedRoutines/{docId} {
       allow read: if isSignedIn() && docId == "global";
       allow create, update: if isSignedIn() && docId == "global";
@@ -514,7 +656,7 @@ service cloud.firestore {
           && request.resource.data.message is string
           && request.resource.data.message.size() > 0
           && request.resource.data.message.size() <= 2000
-          && request.resource.data.category in ["bug", "feature"]
+          && request.resource.data.category in ["bug", "feature", "preparat"]
           && request.resource.data.pagePath is string
           && request.resource.data.status == "ikke_behandlet"
           && request.resource.data.ownerReply == ""

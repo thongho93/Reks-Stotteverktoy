@@ -20,9 +20,10 @@ import DescriptionRoundedIcon from "@mui/icons-material/DescriptionRounded";
 import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import { PRODUCT_TAB_ID } from "../fagligTabs";
 
 export const HOME_TAB_KEY = "__oversikt__";
-export const PRODUCT_TAB_KEY = "__produkt__";
+export const PRODUCT_TAB_KEY = PRODUCT_TAB_ID;
 export const ROUTINES_TAB_KEY = "__rutiner__";
 
 export type FagligTabItem = {
@@ -260,7 +261,7 @@ const FagligTabBar = forwardRef<FagligTabBarHandle, Props>(function FagligTabBar
   return (
     <Box
       role="tablist"
-      aria-label="Oversikt, legemiddelråd, faglig innhold og rutiner"
+      aria-label="Oversikt, rutiner, legemiddelråd og faglig innhold"
       sx={{
         position: "relative",
         mx: "auto",
@@ -282,11 +283,11 @@ const FagligTabBar = forwardRef<FagligTabBarHandle, Props>(function FagligTabBar
       </ButtonBase>
       <ButtonBase
         role="tab"
-        aria-selected={activeKey === PRODUCT_TAB_KEY}
-        onClick={() => onSelect(PRODUCT_TAB_KEY)}
-        sx={{ ...tabSx(activeKey === PRODUCT_TAB_KEY), flexShrink: 0 }}
+        aria-selected={activeKey === ROUTINES_TAB_KEY}
+        onClick={() => onSelect(ROUTINES_TAB_KEY)}
+        sx={{ ...tabSx(activeKey === ROUTINES_TAB_KEY), flexShrink: 0 }}
       >
-        Legemiddelråd
+        Rutiner
       </ButtonBase>
       {divider}
 
@@ -359,16 +360,6 @@ const FagligTabBar = forwardRef<FagligTabBarHandle, Props>(function FagligTabBar
           </ButtonBase>
         </Box>
       </Box>
-
-      {divider}
-      <ButtonBase
-        role="tab"
-        aria-selected={activeKey === ROUTINES_TAB_KEY}
-        onClick={() => onSelect(ROUTINES_TAB_KEY)}
-        sx={{ ...tabSx(activeKey === ROUTINES_TAB_KEY), flexShrink: 0 }}
-      >
-        Rutiner
-      </ButtonBase>
 
       {/* Skjult rad som brukes til å måle bredden på fanene. */}
       <Box

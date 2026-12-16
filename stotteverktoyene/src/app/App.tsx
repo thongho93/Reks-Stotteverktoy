@@ -52,6 +52,7 @@ import {
   LEGEMIDDEL_TAB_VALUE,
 } from "../features/produktograd/queryKeys";
 import {
+  PRODUCT_TAB_ID,
   VIRTUAL_TAB_LABELS,
   orderTabIds,
   readSavedTabOrder,
@@ -158,11 +159,11 @@ const MAIN_ITEMS: SidebarItem[] = [
     path: "/produkt-og-rad",
     Icon: PillIcon,
     ...NAV_COLORS.produkt,
-    // Fanene mellom disse to hentes dynamisk i Sidebar (se produktSubItems).
+    // Dokumentfanene hentes dynamisk i Sidebar (se produktSubItems).
     subItems: [
       { label: "Oversikt", search: "" },
-      { label: "Legemiddelråd", search: `?${ROUTINE_TAB_QUERY_KEY}=${LEGEMIDDEL_TAB_VALUE}` },
       { label: "Rutiner", search: "?tab=rutiner" },
+      { label: "Legemiddelråd", search: `?${ROUTINE_TAB_QUERY_KEY}=${LEGEMIDDEL_TAB_VALUE}` },
     ],
   },
   {
@@ -178,8 +179,8 @@ const MAIN_ITEMS: SidebarItem[] = [
   { label: "Notater", path: "/tilbakemelding", Icon: SquarePenIcon, ...NAV_COLORS.notater },
 ];
 
-// Undermenyen til Produkt og råd speiler fanelinjen på siden: Oversikt, Legemiddelråd, alle
-// dokumentfaner (faste og egne, i brukerens rekkefølge) og Rutiner.
+// Undermenyen til Produkt og råd speiler fanelinjen på siden: Oversikt og Rutiner først, så
+// Legemiddelråd og alle dokumentfaner (faste og egne, i brukerens rekkefølge).
 function produktSubItems(docs: FagligDocTitle[]): SidebarSubItem[] {
   const titles = new Map(docs.map((doc) => [doc.id, doc.title]));
   const tabs = orderTabIds(
@@ -188,14 +189,12 @@ function produktSubItems(docs: FagligDocTitle[]): SidebarSubItem[] {
   ).map((id) => ({
     id,
     label: VIRTUAL_TAB_LABELS[id] ?? titles.get(id) ?? "Dokument",
-    search: `?${FAGLIG_DOC_QUERY_KEY}=${encodeURIComponent(id)}`,
+    search:
+      id === PRODUCT_TAB_ID
+        ? `?${ROUTINE_TAB_QUERY_KEY}=${LEGEMIDDEL_TAB_VALUE}`
+        : `?${FAGLIG_DOC_QUERY_KEY}=${encodeURIComponent(id)}`,
   }));
-  return [
-    { label: "Oversikt", search: "" },
-    { label: "Legemiddelråd", search: `?${ROUTINE_TAB_QUERY_KEY}=${LEGEMIDDEL_TAB_VALUE}` },
-    ...tabs,
-    { label: "Rutiner", search: "?tab=rutiner" },
-  ];
+  return [{ label: "Oversikt", search: "" }, { label: "Rutiner", search: "?tab=rutiner" }, ...tabs];
 }
 
 function pathToUsagePage(pathname: string): UsagePage {
@@ -341,16 +340,17 @@ function Sidebar({
     const path = item.path;
     if (path === "/produkt-og-rad") {
       const subs = item.subItems ?? [];
+      const indexOfLabel = (label: string) => subs.findIndex((sub) => sub.label === label);
       if (params.get(ROUTINE_TAB_QUERY_KEY) === "rutiner" || params.has(ROUTINE_DOC_QUERY_KEY)) {
-        return subs.length - 1;
+        return indexOfLabel("Rutiner");
       }
       if (params.has(FAGLIG_DOC_QUERY_KEY)) {
         // Tom verdi (gammel «Faglig innhold»-lenke) åpner Næringsmidler.
         const docId = params.get(FAGLIG_DOC_QUERY_KEY) || NUTRITION_TAB_ID;
         return subs.findIndex((sub) => sub.id === docId);
       }
-      if (params.get(ROUTINE_TAB_QUERY_KEY) === LEGEMIDDEL_TAB_VALUE) return 1;
-      return 0; // forsiden
+      if (params.get(ROUTINE_TAB_QUERY_KEY) === LEGEMIDDEL_TAB_VALUE) return indexOfLabel("Legemiddelråd");
+      return indexOfLabel("Oversikt"); // forsiden
     }
     if (path === "/anbrudd") return params.get("tab") === "oversikt" ? 1 : 0;
     if (path === "/tilbakemelding") return params.get("tab") === "meldeskjema" ? 1 : 0;

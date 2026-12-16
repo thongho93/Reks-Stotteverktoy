@@ -5,12 +5,34 @@ export type StandardTekstFollowUp = {
   label: string; // vises i UI, f.eks. "Hvis kunden svarer ja"
 };
 
+// Preparat en tekst er knyttet til. «key» er varenummeret (eller FEST-id), «label» er navnet
+// med styrke ("Fingolimod 0,5 mg") som også treffer andre pakninger av samme preparat.
+export type StandardTekstProductLink = {
+  key: string;
+  label: string;
+};
+
 export type UpdateStandardTekstDto = {
   title?: string;
   category?: string;
   content?: string;
   followUps?: StandardTekstFollowUp[];
   isActive?: boolean;
+  productLinks?: StandardTekstProductLink[];
+};
+
+// Én eldre versjon av en standardtekst (historikk). Skrives rett før en endring lagres.
+export type StandardTekstVersion = {
+  id: string;
+  title: string;
+  category: string;
+  content: string;
+  followUps: StandardTekstFollowUp[];
+  // Når denne versjonen ble lagret som gjeldende tekst, og av hvem.
+  updatedAtMs: number;
+  updatedByName?: string;
+  // Når den ble lagt i historikken (altså når den ble erstattet av en nyere).
+  savedAtMs: number;
 };
 
 export type CreateStandardTekstDto = {
@@ -27,6 +49,7 @@ export type StandardTekst = {
   content: string;
   isActive?: boolean;
   followUps?: StandardTekstFollowUp[];
+  productLinks?: StandardTekstProductLink[];
   createdByName?: string;
   updatedByName?: string;
   updatedAt?: Date | null;
