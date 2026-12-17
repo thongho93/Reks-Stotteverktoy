@@ -86,6 +86,18 @@ export const parseDose = (raw: string): number | null => {
 };
 
 /** Har brukeren skrevet noe i dosefeltet som ikke blir en dose over null? */
+/** Største dose som kan skrives i oversiktstabellen (antall per dag/uke). */
+export const DOSE_TABELL_MAKS = 100;
+
+/**
+ * Er teksten en gyldig dose i oversiktstabellen: bare tall (komma eller punktum som
+ * desimaltegn), og ikke over `DOSE_TABELL_MAKS`. Tom tekst er lov, så feltet kan tømmes.
+ * Brukes på hele den nye verdien, så innlimt tekst med noe annet enn tall avvises.
+ */
+export const doseTabellOk = (raw: string): boolean =>
+  raw === "" ||
+  (/^\d{1,3}(?:[.,]\d{0,2})?$/.test(raw) && Number(raw.replace(",", ".")) <= DOSE_TABELL_MAKS);
+
 export const doseUgyldig = (raw: string | undefined): boolean =>
   Boolean(raw && raw.trim()) && (parseDose(raw ?? "") ?? 0) <= 0;
 
