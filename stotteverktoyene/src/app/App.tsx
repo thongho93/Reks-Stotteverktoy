@@ -540,7 +540,10 @@ function Sidebar({
     return (
       <Box key={item.path}>
         <Box
-          onMouseEnter={hasFlyout ? (e) => openFlyout(item.path, e.currentTarget) : undefined}
+          onMouseEnter={(e) => {
+            prefetchForPath(item.path);
+            if (hasFlyout) openFlyout(item.path, e.currentTarget);
+          }}
           onMouseLeave={hasFlyout ? scheduleFlyoutClose : undefined}
           sx={{
             position: "relative",
@@ -1036,8 +1039,42 @@ function MainContent({
   );
 }
 
+// Henter interaksjonsfilen i bakgrunnen kort tid etter oppstart, så Interaksjonssøk åpner raskere.
+// Hopper over ved datasparing, og i delt visning (panelet er en kopi av appen).
+function useWarmInteractionsDownload() {
+  React.useEffect(() => {
+    if (isSplitEmbedded()) return;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+    const run = () => {
+      void import("../features/interaksjoner/services/useInteractions").then((m) =>
+        m.warmInteractionsDownload(),
+      );
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const timer = window.setTimeout(() => {
+      if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: 5000 });
+      else run();
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+}
+
 function Layout() {
+  useWarmInteractionsDownload();
   return isSplitEmbedded() ? <EmbeddedLayout /> : <FullLayout />;
+}
+
+// Starter innlasting av siden og dataene når musen går over menylenken.
+function prefetchForPath(path: string) {
+  if (path !== "/interaksjoner") return;
+  void import("../features/interaksjoner/pages/InteraksjonerPage");
+  void import("../features/interaksjoner/services/useInteractions").then((m) =>
+    m.preloadInteractionsIndex(),
+  );
 }
 
 /** Panelet kan ikke åpne en ny delt visning inni seg selv. */

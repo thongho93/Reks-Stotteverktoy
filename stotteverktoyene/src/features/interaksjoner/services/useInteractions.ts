@@ -42,6 +42,24 @@ export function loadInteractionsIndex(forceReload = false): Promise<InteractionI
   return cachedIndexPromise;
 }
 
+// Laster ned interaksjonsfilen i bakgrunnen uten å parse den, slik at nettleseren har den i
+// HTTP-cachen når siden åpnes. Koster nesten ingen CPU, i motsetning til full indeksering.
+let warmedDownload = false;
+export function warmInteractionsDownload(): void {
+  if (warmedDownload) return;
+  warmedDownload = true;
+  fetch("/interactions.json", { headers: { Accept: "application/json" } })
+    .then((res) => (res.ok ? res.arrayBuffer() : undefined))
+    .catch(() => {
+      warmedDownload = false;
+    });
+}
+
+// Starter full lasting og indeksering på forhånd (f.eks. når musen går over menylenken).
+export function preloadInteractionsIndex(): void {
+  loadInteractionsIndex().catch(() => {});
+}
+
 // Builds a fast in-memory index for the interaction search UI, reusing the shared
 // cached index so the monolith is never parsed twice.
 export function useInteractions() {
