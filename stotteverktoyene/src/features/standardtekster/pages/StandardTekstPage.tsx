@@ -359,6 +359,7 @@ const FORMULERING_PLURALS: Record<string, string> = {
   vaginalkrem: "vaginalkremer",
   vaginalring: "vaginalringer",
   munnspray: "munnsprayer",
+  teststrimmel: "teststrimler",
 };
 
 // Oppslag uten æ/ø/å, så «oyedrape» treffer «øyedråpe». Verdiene beholder norske bokstaver.
@@ -808,6 +809,10 @@ export default function StandardTekstPage() {
   const [datoInput, setDatoInput] = useState<string>("");
   const [formuleringByIndex, setFormuleringByIndex] = useState<Record<number, string>>({ 0: "" });
   const [formuleringByPreparatKey, setFormuleringByPreparatKey] = useState<Record<string, string>>({});
+  // Verdier som ble satt inn automatisk da et preparat ble lagt inn (indeks → verdi). Brukes når et
+  // preparat fjernes: det som fortsatt står som automatisk verdi byttes ut med formuleringen til
+  // preparatet som er igjen, i stedet for å bli stående med formuleringen til det som ble fjernet.
+  const autoFormuleringRef = useRef<Record<number, string>>({});
 
   // Setter klokkeslettet til det tidsavhengige auto-forslaget og re-aktiverer
   // auto-styring. Brukes ved nullstilling, malbytte og etter kopiering.
@@ -3136,6 +3141,7 @@ export default function StandardTekstPage() {
                               const firstEmpty = autoEligibleIndices.find((idx) => !(next[idx] ?? "").trim());
                               if (firstEmpty !== undefined) {
                                 next[firstEmpty] = formulering;
+                                autoFormuleringRef.current[firstEmpty] = formulering;
                               }
                               return next;
                             });
@@ -3171,6 +3177,18 @@ export default function StandardTekstPage() {
                       }
 
                       removePreparatById(numericId);
+
+                      // Automatisk satt formulering som brukeren ikke har rørt, hører til preparatene
+                      // slik de var. Tøm den, så gjenværende preparat bruker sin egen formulering.
+                      const autoValues = autoFormuleringRef.current;
+                      autoFormuleringRef.current = {};
+                      setFormuleringByIndex((prev) => {
+                        const next = { ...prev };
+                        for (const [idx, value] of Object.entries(autoValues)) {
+                          if ((next[Number(idx)] ?? "").trim() === value) next[Number(idx)] = "";
+                        }
+                        return next;
+                      });
                     }}
                   />
                 </Box>

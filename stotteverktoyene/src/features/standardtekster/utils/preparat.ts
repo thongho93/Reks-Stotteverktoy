@@ -1269,6 +1269,13 @@ const formWord = (pattern: string) =>
 // Rekkefølgen teller: første treff vinner. Mønstrene dekker både hele ord og
 // forkortelsene i FEST og PIM (enterotab, entkaps, inhpu, nesespr …).
 const FORMULERING_RULES: Array<[RegExp, string]> = [
+  // Teststrimler for blodsukker (Accu-Chek, Contour, FreeStyle, OneTouch …) og andre teststrimler.
+  // Navnene varierer: strimmel, teststrimmel, blodsukkstrim, blodsukkerstriml, «glukose u/brik»,
+  // «blodsukkertest». Pastastrimler til stomi hører ikke hjemme her.
+  [
+    /^(?!.*(?<![a-zæøå])pasta(?![a-zæøå]))(?=.*(?:(?<![a-zæøå])[a-zæøå]*strim(?:m?el|l|ler)?(?![a-zæøå])|glukose [um]\/brik|(?<![a-zæøå])blodsukkertest(?![a-zæøå])|(?<![a-zæøå])blodsukkerte(?![a-zæøå])))/,
+    "teststrimmel",
+  ],
   // Doseres i «doser»: inhalasjon, nesespray, injeksjon, krem og liniment.
   [formWord("inh|inhpulv|inhpu|inhp|inhaer|inhdamp|inhalasjon[a-zæøå]*"), "doser"],
   [formWord("nesespray|nesesprayer|nesespr|nespr|nese spray"), "doser"],
