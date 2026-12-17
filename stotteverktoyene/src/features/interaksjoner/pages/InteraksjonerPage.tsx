@@ -29,6 +29,7 @@ import { useVnrAutoPaste } from "../../../shared/hooks/useVnrAutoPaste";
 import { useAutoVnrPreference } from "../../../shared/hooks/useAutoVnrPreference";
 import {
   matchInteractionsBySelectedTerms,
+  normalizeText,
   type InteractionEntity,
   type MatchResult,
 } from "../../fest/mappers/interactionsToIndex";
@@ -37,6 +38,7 @@ import { lookupBrand } from "../utils/brandLookup";
 import { pageFrameSx } from "../../../app/pageLayout";
 import InteractionSearchField from "../components/InteractionSearchField";
 import InteractionDetails from "../components/InteractionDetails";
+import StandardtekstSearch from "../components/StandardtekstSearch";
 import { generateKundetekst } from "../services/claudeService";
 import { logItem } from "../../../shared/services/usage";
 
@@ -45,7 +47,7 @@ import {
   RelevanceIcon,
   relevanceKind,
 } from "../utils/relevance";
-import { normalizeStandardtekstTitle } from "../utils/standardtekster";
+import { normalizeStandardtekstTitle, type StandardtekstDoc } from "../utils/standardtekster";
 
 import { removeCompanyName, replaceFirstName } from "../../standardtekster/utils/content";
 import { useAuthUser } from "../../../app/auth/useAuthUser";
@@ -573,6 +575,9 @@ export default function InteraksjonerPage() {
     pushHistory(r);
   }, [index, results, selected, pushHistory]);
 
+  // Satt når en standardtekst åpnes fra tekstsøket: velg riktig interaksjon og tekst når resultatene er klare.
+  const pendingOpenRef = React.useRef<{ interactionId: string; standardtekstId: string } | null>(null);
+
   const handleSearch = React.useCallback(() => {
     if (!index) return;
     const terms = selected.flatMap((s) => (s.atc ? [s.key, s.atc] : [s.key]));
@@ -584,8 +589,13 @@ export default function InteraksjonerPage() {
     });
 
     setResults(matches);
-    setActiveResult(0);
-    setActiveLinkedStdId(null);
+    const pendingOpen = pendingOpenRef.current;
+    pendingOpenRef.current = null;
+    const pendingIdx = pendingOpen
+      ? matches.findIndex((m) => index.interactions[m.interactionIndex]?.interaksjonId === pendingOpen.interactionId)
+      : -1;
+    setActiveResult(pendingIdx >= 0 ? pendingIdx : 0);
+    setActiveLinkedStdId(pendingIdx >= 0 && pendingOpen ? pendingOpen.standardtekstId : null);
 
     if (selected.length > 0) {
       const item = selectionItem(selected);
@@ -593,6 +603,74 @@ export default function InteraksjonerPage() {
     }
   }, [index, selected]);
 
+
+  const interactionIndexById = React.useMemo(() => {
+    const map = new Map<string, number>();
+    index?.interactions.forEach((it, i) => {
+      if (it.interaksjonId) map.set(it.interaksjonId, i);
+    });
+    return map;
+  }, [index]);
+
+  const firstLinkedInteraction = React.useCallback(
+    (doc: StandardtekstDoc) => {
+      if (!index) return null;
+      for (const id of doc.interactionIds ?? []) {
+        const i = interactionIndexById.get(id);
+        if (i !== undefined) return { id, it: index.interactions[i] };
+      }
+      return null;
+    },
+    [index, interactionIndexById],
+  );
+
+  const pairLabelForStandardtekst = React.useCallback(
+    (doc: StandardtekstDoc) => {
+      const found = firstLinkedInteraction(doc);
+      if (!found) return "";
+      return found.it.substansgrupper
+        .slice(0, 2)
+        .map((g) => g.navn || g.substanser[0]?.substans || "")
+        .filter(Boolean)
+        .join(" × ");
+    },
+    [firstLinkedInteraction],
+  );
+
+  // Åpner interaksjonen en standardtekst er knyttet til, ved å velge de to virkestoffene.
+  const openStandardtekstFromSearch = React.useCallback(
+    (doc: StandardtekstDoc) => {
+      const found = index ? firstLinkedInteraction(doc) : null;
+      if (!index || !found) {
+        setSearchNotice("Fant ikke interaksjonen denne teksten er knyttet til.");
+        return;
+      }
+      const ents: InteractionEntity[] = [];
+      for (const g of found.it.substansgrupper.slice(0, 2)) {
+        const s = g.substanser.find((x) => x.substans?.trim());
+        if (!s) continue;
+        const label = s.substans!.trim();
+        const key = normalizeText(label);
+        const atc = s.atc ?? undefined;
+        const id = atc ? `atc:${atc}` : `name:${key}`;
+        const entity = index.entities.find((e) => getEntityId(e) === id) ?? {
+          id,
+          label,
+          key,
+          atc,
+          kind: "substance" as const,
+        };
+        if (!ents.some((e) => getEntityId(e) === getEntityId(entity))) ents.push(entity);
+      }
+      pendingOpenRef.current = { interactionId: found.id, standardtekstId: doc.id };
+      setSelected(ents);
+      setInputValue("");
+      setSearchNotice(null);
+      setCreateOpen(false);
+      setEditOpen(false);
+    },
+    [index, firstLinkedInteraction, getEntityId],
+  );
 
   const showCopySnack = React.useCallback((msg?: string) => {
     setCopySnackMsg(msg ?? "Tekst kopiert");
@@ -905,6 +983,12 @@ export default function InteraksjonerPage() {
       }}
     >
       <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+        <StandardtekstSearch
+          standardtekster={standardtekster}
+          pairLabel={pairLabelForStandardtekst}
+          onOpen={openStandardtekstFromSearch}
+          cardSx={listCardSx}
+        />
         {history.length > 0 ? (
           <Box>
             <Typography
