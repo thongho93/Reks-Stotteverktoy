@@ -719,10 +719,22 @@ export default function MedicationSearch({
         : meaningfulTextTokens.slice(0, Math.min(2, meaningfulTextTokens.length));
 
     // Farmalogg numbers are long integers. Treat them as identifiers, not strength.
+    // Varenumre med tre siffer finnes også (f.eks. 552). Et tresifret tall alene regnes som varenummer
+    // når det er nøyaktig et varenummer i PIM/HV, ellers som styrke (f.eks. «552»).
+    const singleToken = tokens.length === 1 ? tokens[0] : "";
+    const shortIdToken =
+      /^\d{3}$/.test(singleToken) &&
+      allItems.some(
+        (m) =>
+          (m.source === "PIM" || m.source === "HV") &&
+          normalizeIdToken(String(m.farmaloggNumber ?? "")) === normalizeIdToken(singleToken),
+      )
+        ? singleToken
+        : "";
     const idNumberTokens = tokens
       .filter((t) => isNumberToken(t))
       .filter((t) => !t.includes("."))
-      .filter((t) => t.length >= 4);
+      .filter((t) => t.length >= 4 || t === shortIdToken);
     const normalizedIdNumberTokens = idNumberTokens.map(normalizeIdToken);
 
     // (computed after `numberWithUnit` is defined)
@@ -846,7 +858,10 @@ export default function MedicationSearch({
       // If query looks like an identifier search, match against farmaloggNumber for PIM/HV
       if (isPimLike && idNumberTokens.length > 0) {
         const id = normalizeIdToken(String(m.farmaloggNumber ?? ""));
-        const okId = normalizedIdNumberTokens.every((t) => id.startsWith(t) || id === t);
+        // Tresifret varenummer må treffe nøyaktig, ellers ville 552 også truffet 552071.
+        const okId = shortIdToken
+          ? normalizedIdNumberTokens.every((t) => id === t)
+          : normalizedIdNumberTokens.every((t) => id.startsWith(t) || id === t);
         if (!okId) continue;
       }
 
@@ -1047,7 +1062,13 @@ export default function MedicationSearch({
     if (results.length !== 1) return;
     if (!open) return;
     const digits = normalizeForSearch(deferredQuery).replace(/\s+/g, "");
-    if (!/^\d{4,}$/.test(digits)) return;
+    // Tresifret varenummer velges bare automatisk når det er limt inn (eller kommer fra utklippstavlen),
+    // ikke mens man skriver, siden det kan være starten på et lengre varenummer.
+    const isPastedShortId =
+      /^\d{3}$/.test(digits) &&
+      pendingManualFocusDigitsRef.current === digits &&
+      normalizeIdToken(String(results[0]?.farmaloggNumber ?? "")) === normalizeIdToken(digits);
+    if (!/^\d{4,}$/.test(digits) && !isPastedShortId) return;
     if (deferredQuery === lastAutoPickedQueryRef.current) return;
     lastAutoPickedQueryRef.current = deferredQuery;
     onPick?.(results[0]);
