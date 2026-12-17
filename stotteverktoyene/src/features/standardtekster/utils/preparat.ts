@@ -176,6 +176,26 @@ function findStrength(nfs: string): string {
   return percent?.[0] ?? "";
 }
 
+// Legemiddelformer som kan bli stående i navnet når teksten kuttes ved «tab», «kaps» osv.
+// («Fluoxetin disperg», «Bactroban krem»). Standardteksten skal bare ha navn og styrke, så de
+// tas bort når preparatet har en styrke. Ord som kan være en del av et merkenavn (retard,
+// depot, forte, xr) røres ikke.
+const EXTRA_FORM_WORDS = [
+  "disperg", "dispergerbar(?:e)?", "tyggetab", "tyggetabletter?", "brusetab", "sugetab", "sublingvaltab",
+  "sublingvalspray", "munnspray", "vag", "vagtab", "vagitorie", "stikkpille", "stikkpiller",
+  "øyedr", "øredr", "nesedr", "krem", "salve", "øyesalve", "gel", "øyegel", "oralgel", "sirup",
+  "liniment", "sjampo", "munnvann", "tyggegummi", "oralpasta", "implantat", "innlegg", "lyofil",
+  "depotplaster", "depotinj", "depotøyedr", "depotgranulat", "enterogran", "medisinpellet",
+  "væske", "påflekkingsvæske", "rektalvæske", "skyllevæske", "påhellingsvæske", "dentalvæske",
+  "peritonealdialysevæske", "gran til enteromikst",
+].join("|");
+const EXTRA_FORM_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${EXTRA_FORM_WORDS})(?![\\p{L}\\p{N}])`, "giu");
+
+function stripExtraFormWords(name: string): string {
+  const stripped = name.replace(EXTRA_FORM_RE, " ").replace(/\s+/g, " ").trim();
+  return stripped || name;
+}
+
 function stripDosageFormFromName(name: string): string {
   const tokens = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
 
@@ -384,12 +404,14 @@ export function formatPreparatForTemplate(
   if (name && /(?<![\p{L}\p{N}])nesespray(?![\p{L}\p{N}])/iu.test(name)) return name;
 
   if (name && strength) {
+    // Bare navn og styrke: legemiddelformen som ble igjen i navnet fjernes.
+    const nameOnly = stripExtraFormWords(name);
     const esc = strengthText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // Står styrkens tall også sist i navnet ("Metoprolol 50" + "50 mg"), tas det ut av navnet.
     const firstNumber = strength.match(/^\d+(?:[.,]\d+)?/)?.[0];
     const baseName = firstNumber
-      ? name.replace(new RegExp(`\\s+${firstNumber.replace(/[.,]/g, "[.,]")}$`), "") || name
-      : name;
+      ? nameOnly.replace(new RegExp(`\\s+${firstNumber.replace(/[.,]/g, "[.,]")}$`), "") || nameOnly
+      : nameOnly;
     const hasEquivalentStrengthInName =
       normalizeStrengthComparable(baseName).endsWith(normalizeStrengthComparable(strength));
 
