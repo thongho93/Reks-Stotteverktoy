@@ -379,6 +379,10 @@ export function formatPreparatForTemplate(
   const withoutPlaceholder = rawName.replaceAll(REMOVED_PRODUCER, " ").replace(/\s+/g, " ").trim();
   const name = withoutPlaceholder ? stripDosageFormFromName(withoutPlaceholder) : "";
 
+  // Nesespray står uten styrke i standardteksten («Avamys nesespray»). Styrken sier brukeren
+  // lite, og navnet blir tungt å lese.
+  if (name && /(?<![\p{L}\p{N}])nesespray(?![\p{L}\p{N}])/iu.test(name)) return name;
+
   if (name && strength) {
     const esc = strengthText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // Står styrkens tall også sist i navnet ("Metoprolol 50" + "50 mg"), tas det ut av navnet.
