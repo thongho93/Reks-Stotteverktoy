@@ -699,6 +699,8 @@ export function renderContentWithPreparatHighlight(
                   size={doseringChars}
                   aria-label={tokenLabel}
                   title={tokenLabel}
+                  // Brukes til å flytte fokus hit etter at første preparat er lagt inn.
+                  data-std-dosering="true"
                   onChange={(e: ChangeEvent<HTMLInputElement>) =>
                     onDoseringChange(idx, e.target.value)
                   }

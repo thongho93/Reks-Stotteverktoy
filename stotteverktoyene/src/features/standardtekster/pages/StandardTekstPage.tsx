@@ -647,6 +647,8 @@ export default function StandardTekstPage() {
   );
   const preparatSectionRef = useRef<HTMLDivElement | null>(null);
   const preparatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  // Settes når første preparat er lagt inn: fokus flyttes da til doseringsfeltet (ANT).
+  const focusDoseringPendingRef = useRef(false);
   const standardTekstSearchInputRef = useRef<HTMLInputElement | null>(null);
   const preserveInputsOnNextSelectRef = useRef(false);
 
@@ -1246,6 +1248,15 @@ export default function StandardTekstPage() {
   const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
   const draggingFollowUpIdRef = useRef<string | null>(null);
   const [dragOverFollowUpId, setDragOverFollowUpId] = useState<string | null>(null);
+
+  // Etter at første preparat er lagt inn flyttes fokus til doseringsfeltet, hvis teksten har et.
+  // Skjer etter at teksten er tegnet på nytt, så feltet finnes.
+  useEffect(() => {
+    if (!focusDoseringPendingRef.current) return;
+    focusDoseringPendingRef.current = false;
+    const field = document.querySelector<HTMLInputElement>("input[data-std-dosering]");
+    if (field && !field.value) field.focus();
+  }, [preparatRows]);
 
   const pickedPreparats = useMemo(
     () => preparatRows.map((r) => r.picked).filter(Boolean) as string[],
@@ -3085,6 +3096,16 @@ export default function StandardTekstPage() {
                       const text = typeof pick === "string" ? pick : pick.text;
                       const key = typeof pick === "string" ? pick : pick.key;
                       const rowData = typeof pick === "string" ? undefined : pick.rowData;
+
+                      // Første preparat: fokus går videre til dosering. Fra to preparater tas
+                      // dosering-setningen bort, og fokus blir i søkefeltet for neste varenummer.
+                      const pickedRealRows = preparatRows.filter((r) => r.picked && !r.freeText);
+                      const alreadyHere = pickedRealRows.some(
+                        (r) => String(r.pickedKey ?? r.picked) === String(key),
+                      );
+                      if (!isEditing && !alreadyHere && pickedRealRows.length === 0) {
+                        focusDoseringPendingRef.current = true;
+                      }
 
                       addPickedPreparat(text, key, rowData);
 

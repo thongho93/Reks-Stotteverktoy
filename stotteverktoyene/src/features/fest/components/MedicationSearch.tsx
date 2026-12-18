@@ -70,6 +70,12 @@ type Props = {
   onManualPick?: (payload: { name: string; query: string }) => void;
   inputRef?: React.RefObject<HTMLInputElement | null>;
   autoPasteNumericClipboard?: boolean;
+  /**
+   * Flytter fokus tilbake til søkefeltet når vinduet får fokus igjen og utklippstavlen har et
+   * nytt varenummer, selv om fokus var et annet sted (f.eks. i et doseringsfelt).
+   * Krever autoPasteNumericClipboard.
+   */
+  refocusOnNewClipboardNumber?: boolean;
   resetSignal?: string | number | null;
   accentColor?: string;
   /** Viser produsent og pakningsstørrelse på hvert treff. */
@@ -585,6 +591,7 @@ export default function MedicationSearch({
   onManualPick,
   inputRef,
   autoPasteNumericClipboard = false,
+  refocusOnNewClipboardNumber = false,
   resetSignal = null,
   accentColor,
   showPackSize = false,
@@ -1150,6 +1157,39 @@ export default function MedicationSearch({
       window.removeEventListener("focus", onWindowFocus);
     };
   }, [autoPasteNumericClipboard, isInputFocused, maybeAutofillFromClipboard]);
+
+  // Fokus er et annet sted enn søkefeltet (f.eks. i dosering): kommer vinduet tilbake i fokus
+  // og utklippstavlen har et nytt varenummer, flyttes fokus til søkefeltet. Feltets egen
+  // onFocus leser så utklippstavlen og legger inn varen.
+  useEffect(() => {
+    if (!autoPasteNumericClipboard || !refocusOnNewClipboardNumber) return;
+
+    const onWindowFocus = async () => {
+      const input = effectiveInputRef.current;
+      if (!input || document.activeElement === input) return; // det tar den andre effekten
+      const active = document.activeElement;
+      // Ikke ta fokus fra tekstredigering.
+      if (active instanceof HTMLTextAreaElement) return;
+      if (active instanceof HTMLElement && active.isContentEditable) return;
+      if (typeof navigator === "undefined" || typeof navigator.clipboard?.readText !== "function") return;
+      if (clipboardReadInFlightRef.current || clipboardReadBlockedRef.current) return;
+
+      clipboardReadInFlightRef.current = true;
+      try {
+        const digits = getNumericClipboardValue(await navigator.clipboard.readText());
+        if (!digits || digits === lastObservedClipboardDigitsRef.current) return;
+        clipboardReadInFlightRef.current = false;
+        input.focus();
+      } catch {
+        clipboardReadBlockedRef.current = true;
+      } finally {
+        clipboardReadInFlightRef.current = false;
+      }
+    };
+
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
+  }, [autoPasteNumericClipboard, refocusOnNewClipboardNumber, effectiveInputRef]);
 
   return (
     <Box>

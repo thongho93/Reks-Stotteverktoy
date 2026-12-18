@@ -82,6 +82,7 @@ export default function PreparatPanel({
             packsFirst={includePackSizeInText}
             inputRef={inputRef}
             autoPasteNumericClipboard={autoPasteNumericClipboard}
+            refocusOnNewClipboardNumber
             resetSignal={searchResetSignal}
             accentColor={theme.palette.mode === "dark" ? "#42C18D" : "#5CAA7E"}
             onPick={(med) => {
