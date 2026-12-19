@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -38,7 +38,6 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import AddIcon from "@mui/icons-material/Add";
@@ -56,6 +55,10 @@ import ContentPasteIcon from "@mui/icons-material/ContentPaste";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 
 import { pageFrameSx } from "../../../app/pageLayout";
+import { hentOkt, lagreOkt, recordAv, tomOkt } from "../lib/okt";
+
+/** Bredden (px) siden må ha for at innlesingspanelet skal ligge til venstre for resultatene. */
+const TO_KOLONNER_FRA = 480;
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
 import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
@@ -464,25 +467,41 @@ export default function LagerbeholdningPage() {
   const navigate = useNavigate();
 
   const eksempel = useMemo(() => lagEksempel(), []);
-  const [input, setInput] = useState("");
+  // Innlimt tekst og doser huskes i fanen (sessionStorage) mens du er innom Standardtekster og tilbake.
+  const [okt] = useState(() => hentOkt());
+  const [input, setInput] = useState(() => (typeof okt?.input === "string" ? okt.input : ""));
   const [referansedatoInput, setReferansedatoInput] = useState(() =>
-    toDateInputValue(new Date()),
+    typeof okt?.referansedato === "string" && okt.referansedato
+      ? okt.referansedato
+      : toDateInputValue(new Date()),
   );
   // Hvilken knapp vi holder på å åpne standardtekst for (viser spinner på riktig
   // knapp mens preparat-katalogen slås opp). Nøkkel = `${b.key}::${maltittel}`
   // slik at kun den klikkede knappen spinner når et kort har flere maler.
   const [openingStandardtekstKey, setOpeningStandardtekstKey] = useState<string | null>(null);
-  const [doseByVare, setDoseByVare] = useState<Record<string, string>>({});
-  const [periodeByVare, setPeriodeByVare] = useState<Record<string, PeriodeValue>>({});
-  const [egendagerByVare, setEgendagerByVare] = useState<Record<string, string>>({});
-  const [egenEnhetByVare, setEgenEnhetByVare] = useState<Record<string, EgenEnhet>>({});
+  const [doseByVare, setDoseByVare] = useState<Record<string, string>>(() => recordAv<string>(okt?.doseByVare));
+  const [periodeByVare, setPeriodeByVare] = useState<Record<string, PeriodeValue>>(() =>
+    recordAv<PeriodeValue>(okt?.periodeByVare),
+  );
+  const [egendagerByVare, setEgendagerByVare] = useState<Record<string, string>>(() =>
+    recordAv<string>(okt?.egendagerByVare),
+  );
+  const [egenEnhetByVare, setEgenEnhetByVare] = useState<Record<string, EgenEnhet>>(() =>
+    recordAv<EgenEnhet>(okt?.egenEnhetByVare),
+  );
   // Varierende dosering: liste av «antall × dager»-linjer + valgt grunnperiode.
-  const [doseLinjerByVare, setDoseLinjerByVare] = useState<Record<string, DoseLinje[]>>({});
-  const [varierendeGrunnByVare, setVarierendeGrunnByVare] = useState<Record<string, VarierendeGrunn>>({});
-  const [doseEnhetByVare, setDoseEnhetByVare] = useState<Record<string, "ml" | "mg">>({});
-  const [styrkeByVare, setStyrkeByVare] = useState<Record<string, string>>({});
+  const [doseLinjerByVare, setDoseLinjerByVare] = useState<Record<string, DoseLinje[]>>(() =>
+    recordAv<DoseLinje[]>(okt?.doseLinjerByVare),
+  );
+  const [varierendeGrunnByVare, setVarierendeGrunnByVare] = useState<Record<string, VarierendeGrunn>>(() =>
+    recordAv<VarierendeGrunn>(okt?.varierendeGrunnByVare),
+  );
+  const [doseEnhetByVare, setDoseEnhetByVare] = useState<Record<string, "ml" | "mg">>(() =>
+    recordAv<"ml" | "mg">(okt?.doseEnhetByVare),
+  );
+  const [styrkeByVare, setStyrkeByVare] = useState<Record<string, string>>(() => recordAv<string>(okt?.styrkeByVare));
   // Manuell sammenslåing: gruppenøkkel → gruppa den er slått inn i.
-  const [sammenslaing, setSammenslaing] = useState<Record<string, string>>({});
+  const [sammenslaing, setSammenslaing] = useState<Record<string, string>>(() => recordAv<string>(okt?.sammenslaing));
   const [showHelp, setShowHelp] = useState(false);
   const [openHistorikk, setOpenHistorikk] = useState<Record<string, boolean>>({});
   const [sortering, setSortering] = useState<"navn" | "hastegrad">("navn");
@@ -497,11 +516,25 @@ export default function LagerbeholdningPage() {
   } | null>(null);
   const [flereMeny, setFlereMeny] = useState<{ anchor: HTMLElement; key: string } | null>(null);
   // Uttak som er tatt ut av beregningen (id-er). Linjene blir stående i listen og kan gjenopprettes.
-  const [fjernede, setFjernede] = useState<ReadonlySet<string>>(() => new Set());
+  const [fjernede, setFjernede] = useState<ReadonlySet<string>>(
+    () => new Set(Array.isArray(okt?.fjernede) ? okt.fjernede.filter((id): id is string => typeof id === "string") : []),
+  );
   // Rå tekst i stedet for uttakslisten, for å rette opp innlimt tekst for hånd.
   const [redigerTekst, setRedigerTekst] = useState(false);
-  // Smale skjermer: innlesingspanelet ligger over resultatene og foldes sammen etter innliming.
-  const smal = useMediaQuery("(max-width:1199.95px)");
+  // Bare når siden er så smal at kolonnene må stables (telefonbredde) ligger innlesingspanelet over
+  // resultatene og foldes sammen etter innliming. Måles på selve siden, ikke vinduet, slik at det
+  // også stemmer i delt visning.
+  const rammeRef = useRef<HTMLDivElement>(null);
+  const [smal, setSmal] = useState(false);
+  useLayoutEffect(() => {
+    const el = rammeRef.current;
+    if (!el) return;
+    const mal = () => setSmal(el.clientWidth < TO_KOLONNER_FRA);
+    mal();
+    const observer = new ResizeObserver(mal);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [sammenfoldet, setSammenfoldet] = useState(false);
   const autoSammenfoldetRef = useRef(false);
   // Legemiddelkort: åpne/lukkede. Standard er åpne ved få legemidler og lukkede ved mange.
@@ -703,7 +736,43 @@ export default function LagerbeholdningPage() {
     }
   }, [visning]);
 
+  // Husk innlimt tekst og doser i denne fanen. Uten innlimt tekst finnes det ingenting å huske.
+  useEffect(() => {
+    if (!input.trim()) {
+      tomOkt();
+      return;
+    }
+    lagreOkt({
+      input,
+      referansedato: referansedatoInput,
+      doseByVare,
+      periodeByVare,
+      egendagerByVare,
+      egenEnhetByVare,
+      doseLinjerByVare,
+      varierendeGrunnByVare,
+      doseEnhetByVare,
+      styrkeByVare,
+      sammenslaing,
+      fjernede: [...fjernede],
+    });
+  }, [
+    input,
+    referansedatoInput,
+    doseByVare,
+    periodeByVare,
+    egendagerByVare,
+    egenEnhetByVare,
+    doseLinjerByVare,
+    varierendeGrunnByVare,
+    doseEnhetByVare,
+    styrkeByVare,
+    sammenslaing,
+    fjernede,
+  ]);
+
   const resetAll = useCallback(() => {
+    tomOkt();
     setInput("");
     setKortApen({});
     setSammenfoldet(false);
@@ -904,7 +973,7 @@ export default function LagerbeholdningPage() {
   };
 
   // Teller hver gang en lagerliste blir analysert (uten å logge innholdet).
-  const harLoggetAnalyseRef = useRef(false);
+  const harLoggetAnalyseRef = useRef(typeof okt?.input === "string" && okt.input.trim().length > 0);
   useEffect(() => {
     if (!harResultat) {
       harLoggetAnalyseRef.current = false;
@@ -1005,12 +1074,24 @@ export default function LagerbeholdningPage() {
           </Paper>
         </Collapse>
 
+        <Box ref={rammeRef} sx={{ containerType: "inline-size", width: "100%" }}>
         <Box
           sx={{
             display: "grid",
-            gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(240px, 270px) minmax(0, 1fr)" },
-            gap: 3,
+            gridTemplateColumns: "minmax(0, 1fr)",
+            gap: 2,
             alignItems: "start",
+            // To kolonner så lenge det går. Panelet til venstre vokser med bredden.
+            [`@container (min-width: ${TO_KOLONNER_FRA}px)`]: {
+              gridTemplateColumns: "minmax(190px, 220px) minmax(0, 1fr)",
+            },
+            "@container (min-width: 720px)": {
+              gridTemplateColumns: "minmax(240px, 270px) minmax(0, 1fr)",
+              gap: 3,
+            },
+            "@container (min-width: 1100px)": {
+              gridTemplateColumns: "minmax(280px, 320px) minmax(0, 1fr)",
+            },
           }}
         >
           {/* Venstre: innlesing */}
@@ -1019,13 +1100,12 @@ export default function LagerbeholdningPage() {
             aria-label="Innlesing"
             variant="outlined"
             sx={{
-              p: 2.5,
+              p: { xs: 2, md: 2.5 },
               borderRadius: "10px",
               display: "flex",
               flexDirection: "column",
               gap: 2,
-              position: { lg: "sticky" },
-              top: { lg: 16 },
+              [`@container (min-width: ${TO_KOLONNER_FRA}px)`]: { position: "sticky", top: 16 },
             }}
           >
             <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1 }}>
@@ -1163,6 +1243,9 @@ export default function LagerbeholdningPage() {
             >
               Nullstill alt
             </Button>
+            <Typography variant="caption" color="text.secondary" sx={{ mt: -0.5, lineHeight: 1.4 }}>
+              Uttakene og dosene huskes bare i denne fanen, i opptil 30 minutter. Nullstill alt fjerner dem med en gang.
+            </Typography>
               </Box>
             </Collapse>
           </Paper>
@@ -1229,12 +1312,12 @@ export default function LagerbeholdningPage() {
                   variant="outlined"
                   sx={{
                     borderRadius: "10px",
-                    px: { xs: 2.5, md: 5 },
-                    py: { xs: 4, md: 7 },
+                    px: { xs: 2, md: 4 },
+                    py: { xs: 3, md: 5 },
                     display: "flex",
                     flexDirection: "column",
-                    alignItems: "center",
-                    gap: 4,
+                    alignItems: "stretch",
+                    gap: 3,
                     textAlign: "center",
                   }}
                 >
@@ -1245,7 +1328,7 @@ export default function LagerbeholdningPage() {
                     <Typography
                       variant="body1"
                       color="text.secondary"
-                      sx={{ mt: 1, mx: "auto", maxWidth: 520 }}
+                      sx={{ mt: 1, mx: "auto", maxWidth: 640 }}
                     >
                       Preparater med samme virkestoff og styrke slås sammen automatisk, og du ser hvor
                       lenge kunden har nok.
@@ -1254,7 +1337,6 @@ export default function LagerbeholdningPage() {
                   <Box
                     sx={{
                       width: "100%",
-                      maxWidth: 860,
                       border: "2px dashed",
                       borderColor: alpha(TEAL, 0.5),
                       borderRadius: "10px",
@@ -1284,7 +1366,10 @@ export default function LagerbeholdningPage() {
                       </Button>
                       <Button
                         variant="text"
-                        onClick={() => setInput(eksempel)}
+                        onClick={() => {
+                          setInput(eksempel);
+                          pendingDoseFocusRef.current = true;
+                        }}
                         sx={{ textTransform: "none", fontWeight: 600 }}
                       >
                         Sett inn eksempel
@@ -1298,11 +1383,12 @@ export default function LagerbeholdningPage() {
                       m: 0,
                       p: 0,
                       width: "100%",
-                      maxWidth: 860,
                       display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                      // Tre steg ved siden av hverandre så lenge det er plass; kortene krymper heller enn å stables.
+                      gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                       gap: 2,
                       textAlign: "left",
+                      [`@container (max-width: ${TO_KOLONNER_FRA - 1}px)`]: { gridTemplateColumns: "minmax(0, 1fr)" },
                     }}
                   >
                     {[
@@ -1324,7 +1410,7 @@ export default function LagerbeholdningPage() {
                         key={steg.t}
                         sx={{
                           borderRadius: "8px",
-                          p: 2.5,
+                          p: { xs: 1.5, md: 2.5 },
                           display: "flex",
                           flexDirection: "column",
                           gap: 1.25,
@@ -1398,7 +1484,7 @@ export default function LagerbeholdningPage() {
                 </Box>
 
                 {/* Hurtigoversikt: alle legemidler på én linje */}
-                <Paper variant="outlined" sx={{ borderRadius: "10px", overflow: "hidden" }}>
+                <Paper variant="outlined" sx={{ borderRadius: "10px", overflow: "hidden", containerType: "inline-size" }}>
                   <Box
                     sx={{
                       display: "flex",
@@ -1426,6 +1512,39 @@ export default function LagerbeholdningPage() {
                         "& td, & th": { fontVariantNumeric: "tabular-nums", px: 1.25, py: 0.75, fontSize: 13 },
                         "& th": { fontWeight: 600, color: "text.secondary", textTransform: "none", letterSpacing: 0, whiteSpace: "nowrap" },
                         "& td": { verticalAlign: "middle" },
+                        // Smal oversikt: hvert legemiddel blir en blokk på to–tre linjer i stedet for en
+                        // tabell som må scrolles sideveis (da forsvant navn og status ut til venstre).
+                        "@container (max-width: 640px)": {
+                          display: "block",
+                          "& thead": { display: "none" },
+                          "& tbody": { display: "block" },
+                          "& tbody tr": {
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            columnGap: 2.5,
+                            rowGap: 1,
+                            px: 2,
+                            py: 1.5,
+                            borderTop: 1,
+                            borderColor: "divider",
+                          },
+                          "& td": { display: "block", p: 0, border: 0, textAlign: "left", flex: "none" },
+                          // Navn øverst, så status og knapper, så dose, beholdning og dekning. Radene brytes
+                          // av seg selv når det ikke er plass.
+                          "& td[data-celle='navn']": { order: 1, flex: "1 1 100%", minWidth: 0 },
+                          "& td[data-celle='status']": { order: 2 },
+                          "& td[data-celle='akt']": { order: 3, marginLeft: "auto", textAlign: "right" },
+                          "& td[data-celle='dose']": { order: 4 },
+                          "& td[data-celle='beh']": { order: 5 },
+                          "& td[data-celle='dekk']": { order: 6 },
+                          "& td[data-label]::before": {
+                            content: "attr(data-label)",
+                            display: "block",
+                            fontSize: 11,
+                            color: "text.secondary",
+                          },
+                        },
                       }}
                     >
                       <TableHead>
@@ -1446,10 +1565,10 @@ export default function LagerbeholdningPage() {
                           const kanSvare = kind === "gronn";
                           return (
                             <TableRow key={b.key} hover>
-                              <TableCell>
+                              <TableCell data-celle="status">
                                 <StatusPill label={statusTekst(b, kind)} kind={kind} dark={dark} />
                               </TableCell>
-                              <TableCell>
+                              <TableCell data-celle="navn">
                                 <Box
                                   component="a"
                                   href={`#kort-${b.key}`}
@@ -1469,7 +1588,7 @@ export default function LagerbeholdningPage() {
                                       : `${b.antallUttak} uttak`}
                                 </Typography>
                               </TableCell>
-                              <TableCell>
+                              <TableCell data-celle="dose" data-label="Dose">
                                 {erVar ? (
                                   <Typography variant="body2" color="text.secondary">
                                     Varierende dose
@@ -1489,19 +1608,35 @@ export default function LagerbeholdningPage() {
                                       inputRef={(el: HTMLInputElement | null) => {
                                         doseInputRefs.current[b.key] = el;
                                       }}
+                                      // Enter eller pil ned/opp hopper til dosefeltet i neste/forrige rad, så du kan taste
+                                      // doser nedover uten mus. Rader med varierende dose hoppes over.
+                                      onKeyDown={(e) => {
+                                        const steg = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+                                        if (!steg || e.nativeEvent.isComposing) return;
+                                        const naa = visning.findIndex((v) => v.key === b.key);
+                                        for (let i = naa + steg; i >= 0 && i < visning.length; i += steg) {
+                                          const el = doseInputRefs.current[visning[i].key];
+                                          if (!el) continue;
+                                          e.preventDefault();
+                                          el.focus();
+                                          el.select();
+                                          return;
+                                        }
+                                        if (e.key === "Enter") e.currentTarget.blur();
+                                      }}
                                       error={doseUgyldig(doseByVare[b.key])}
                                       title={
                                         doseUgyldig(doseByVare[b.key])
-                                          ? "Skriv et tall fra 0 til 100, f.eks. 1 eller 0,5"
+                                          ? "Skriv et tall fra 0 til 100, f.eks. 1, 0,5, 1x3 eller 1-0-1"
                                           : undefined
                                       }
                                       inputProps={{
                                         inputMode: "decimal",
-                                        maxLength: 6,
+                                        maxLength: 9,
                                         "aria-label": `Dose for ${b.varenavn}`,
                                       }}
                                       sx={{
-                                        width: 56,
+                                        width: 68,
                                         "& .MuiOutlinedInput-root": { borderRadius: "6px" },
                                         "& .MuiOutlinedInput-root.Mui-error fieldset": { borderColor: "error.main" },
                                         "& input": { py: 0.5, px: 1, fontSize: 13, fontWeight: 600, textAlign: "center" },
@@ -1514,13 +1649,15 @@ export default function LagerbeholdningPage() {
                                   </Box>
                                 )}
                               </TableCell>
-                              <TableCell align="right">
+                              <TableCell align="right" data-celle="beh" data-label="Beholdning">
                                 {b.beholdning != null
                                   ? `${formatTall(b.beholdning)}${b.enhet ? ` ${b.enhet}` : ""}`
                                   : "–"}
                               </TableCell>
-                              <TableCell align="right">{b.dekketTil ? formatDato(b.dekketTil) : "–"}</TableCell>
-                              <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                              <TableCell align="right" data-celle="dekk" data-label="Dekket til">
+                                {b.dekketTil ? formatDato(b.dekketTil) : "–"}
+                              </TableCell>
+                              <TableCell align="right" data-celle="akt" sx={{ whiteSpace: "nowrap" }}>
                                 {kanSvare && (
                                   <Button
                                     size="small"
@@ -1667,6 +1804,7 @@ export default function LagerbeholdningPage() {
                       variant="outlined"
                       sx={{
                         p: { xs: 2, md: 3 },
+                        containerType: "inline-size",
                         borderRadius: "10px",
                         borderLeft: `4px solid ${accent}`,
                         display: "flex",
@@ -1913,13 +2051,13 @@ export default function LagerbeholdningPage() {
                         sx={{
                           display: "flex",
                           flexWrap: "wrap",
-                          gap: 3,
+                          gap: 2.5,
                           alignItems: "stretch",
                         }}
                       >
                         <Box
                           sx={{
-                            flex: "1 1 300px",
+                            flex: "1 1 260px",
                             borderRadius: "8px",
                             p: 2,
                             backgroundColor: dark ? alpha("#fff", 0.04) : "#F6F9F9",
@@ -2008,7 +2146,7 @@ export default function LagerbeholdningPage() {
                           size="small"
                           error={doseUgyldig(doseByVare[key])}
                           helperText={
-                            doseUgyldig(doseByVare[key]) ? "Skriv et tall, f.eks. 1, 0,5, 1/2 eller ½" : undefined
+                            doseUgyldig(doseByVare[key]) ? "Skriv et tall, f.eks. 1, 0,5, 1/2, ½, 1x3 eller 1-0-1" : undefined
                           }
                           inputProps={{ inputMode: "decimal" }}
                           InputProps={{
@@ -2223,12 +2361,12 @@ export default function LagerbeholdningPage() {
                   </Box>
                         </Box>
 
-                        <Box sx={{ flex: "2 1 420px" }}>
+                        <Box sx={{ flex: "1.3 1 280px" }}>
                           {harBeholdning ? (
                             <Box
                               sx={{
                                 display: "grid",
-                                gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
+                                gridTemplateColumns: "repeat(auto-fit, minmax(112px, 1fr))",
                                 gap: 1.5,
                               }}
                             >
@@ -2344,6 +2482,7 @@ export default function LagerbeholdningPage() {
               </>
             )}
           </Box>
+        </Box>
         </Box>
 
         {/* Valg av preparater: fra flere preparater i gruppa og fra andre legemidler */}
