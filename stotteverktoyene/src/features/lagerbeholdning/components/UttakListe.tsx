@@ -45,7 +45,9 @@ const ikkeTellesGrunn = (u: ParsedUttak, referansedato: Date): string | null => 
 
 export function UttakListe({ grupper, fjernede, referansedato, onEndre }: Props) {
   const [apen, setApen] = useState<Record<string, boolean>>({});
-  const standardApen = grupper.size <= 3;
+  // Med flere legemidler er gruppene lukket fra start, slik at panelet ikke gjentar alt som står i
+  // resultatene. Grupper med uttak som ikke telles åpnes likevel, så det ikke overses.
+  const standardApen = grupper.size <= 1;
 
   return (
     <Box
@@ -64,7 +66,10 @@ export function UttakListe({ grupper, fjernede, referansedato, onEndre }: Props)
         const ids = gruppe.uttak.map((u) => u.id).filter((id): id is string => Boolean(id));
         const aktive = gruppe.uttak.filter((u) => u.id && !fjernede.has(u.id)).length;
         const alleFjernet = aktive === 0;
-        const erApen = apen[key] ?? standardApen;
+        const ikkeTelles = gruppe.uttak.filter(
+          (u) => !u.annullert && !(u.id && fjernede.has(u.id)) && ikkeTellesGrunn(u, referansedato),
+        ).length;
+        const erApen = apen[key] ?? (standardApen || ikkeTelles > 0);
         return (
           <Box
             key={key}
@@ -118,6 +123,12 @@ export function UttakListe({ grupper, fjernede, referansedato, onEndre }: Props)
                       : aktive === gruppe.uttak.length
                         ? `${aktive} uttak`
                         : `${aktive} av ${gruppe.uttak.length} uttak`}
+                    {ikkeTelles > 0 && !alleFjernet && (
+                      <Box component="span" sx={{ color: "warning.main" }}>
+                        {" · "}
+                        {ikkeTelles} telles ikke
+                      </Box>
+                    )}
                   </Typography>
                 </Box>
               </Box>

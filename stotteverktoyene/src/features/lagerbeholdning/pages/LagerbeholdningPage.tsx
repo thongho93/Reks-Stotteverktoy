@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -48,6 +48,7 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import CallMergeIcon from "@mui/icons-material/CallMerge";
@@ -143,6 +144,181 @@ const lagEksempel = (): string => {
 const formatTall = (n: number): string => {
   const rounded = Math.round(n * 100) / 100;
   return String(rounded).replace(".", ",");
+};
+
+// Utregningen som et regnestykke i to steg. Hvert ledd har en liten forklaring over verdien, så det
+// går an å kontrollere tallene på et blikk.
+function Ledd({
+  label,
+  verdi,
+  kind,
+  dark,
+  fremhev,
+}: {
+  label: string;
+  verdi: string;
+  kind: StatusKind;
+  dark: boolean;
+  fremhev?: boolean;
+}) {
+  const c = STATUS_FARGER[kind];
+  return (
+    <Box
+      sx={{
+        borderRadius: "8px",
+        px: 1.25,
+        py: 0.75,
+        minWidth: 0,
+        backgroundColor: fremhev ? alpha(c.main, dark ? 0.14 : 0.09) : dark ? alpha("#fff", 0.05) : "#EEF3F3",
+      }}
+    >
+      <Typography component="div" sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}>
+        {label}
+      </Typography>
+      <Typography
+        component="div"
+        sx={{
+          fontSize: 15,
+          lineHeight: "20px",
+          fontWeight: fremhev ? 700 : 600,
+          fontVariantNumeric: "tabular-nums",
+          color: fremhev ? (dark ? c.dark : c.light) : "text.primary",
+        }}
+      >
+        {verdi}
+      </Typography>
+    </Box>
+  );
+}
+
+// Regnetegn og leddet etter det holdes sammen, så et tegn aldri blir stående alene på slutten av en linje.
+function EtterTegn({ tegn, children }: { tegn: string; children: ReactNode }) {
+  return (
+    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}>
+      <Box component="span" aria-hidden sx={{ fontSize: 18, fontWeight: 500, color: "text.secondary" }}>
+        {tegn}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+function UtregningRad({ tittel, children }: { tittel: string; children: ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "88px minmax(0, 1fr)",
+        columnGap: 1.5,
+        rowGap: 0.5,
+        alignItems: "center",
+        "@container (max-width: 520px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+      }}
+    >
+      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}>{tittel}</Typography>
+      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>{children}</Box>
+    </Box>
+  );
+}
+
+function Utregning({
+  b,
+  kind,
+  dark,
+  referansedato,
+}: {
+  b: VareBeregning;
+  kind: StatusKind;
+  dark: boolean;
+  referansedato: Date;
+}) {
+  if (b.beholdning == null || b.dagligForbruk == null || b.forbrukSaLangt == null || b.dagerSidenForsteUttak == null) {
+    return null;
+  }
+  const enhet = b.enhet || "enheter";
+  const perDag = `${formatTall(b.dagligForbruk)} ${enhet}/dag`;
+  const beholdning = `${formatTall(b.beholdning)} ${enhet}`;
+  const tomt = b.beholdning <= 0 || b.dagerIgjen == null;
+  return (
+    <Box
+      aria-label="Utregning"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.25,
+        borderRadius: "8px",
+        border: 1,
+        borderColor: "divider",
+        px: 2,
+        py: 1.5,
+      }}
+    >
+      <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Slik er det regnet</Typography>
+
+      <UtregningRad tittel="Beholdning">
+        <Ledd
+          label={`Hentet totalt (${b.antallUttak} uttak)`}
+          verdi={`${formatTall(b.totaltHentet)} ${enhet}`}
+          kind={kind}
+          dark={dark}
+        />
+        <EtterTegn tegn="−">
+          <Ledd
+            label={`Brukt: ${b.dagerSidenForsteUttak} dager × ${perDag}`}
+            verdi={`${formatTall(b.forbrukSaLangt)} ${enhet}`}
+            kind={kind}
+            dark={dark}
+          />
+        </EtterTegn>
+        <EtterTegn tegn="=">
+          <Ledd label="Beholdning nå" verdi={beholdning} kind={kind} dark={dark} fremhev />
+        </EtterTegn>
+      </UtregningRad>
+
+      {tomt ? (
+        <UtregningRad tittel="Dager igjen">
+          <Typography variant="body2" color="text.secondary">
+            Beholdningen er brukt opp{b.dekketTil ? `, regnet til ${formatDato(b.dekketTil)}` : ""}.
+          </Typography>
+        </UtregningRad>
+      ) : (
+        <UtregningRad tittel="Dager igjen">
+          <Ledd label="Beholdning nå" verdi={beholdning} kind={kind} dark={dark} />
+          <EtterTegn tegn="÷">
+            <Ledd label="Forbruk per dag" verdi={perDag} kind={kind} dark={dark} />
+          </EtterTegn>
+          <EtterTegn tegn="=">
+            <Ledd label="Dager igjen" verdi={`${heleDager(b.dagerIgjen as number)} dager`} kind={kind} dark={dark} fremhev />
+          </EtterTegn>
+        </UtregningRad>
+      )}
+
+      <Typography variant="caption" color="text.secondary">
+        Regnet fra første uttak {formatDato(b.forsteUttak)} til referansedato {formatDato(referansedato)}.
+        {b.ikkeMed.annullerte > 0
+          ? ` ${b.ikkeMed.annullerte === 1 ? "1 annullert uttak teller" : `${b.ikkeMed.annullerte} annullerte uttak teller`} ikke med.`
+          : ""}
+      </Typography>
+    </Box>
+  );
+}
+
+// Uttak i gruppa som ikke er med i beregningen (etter referansedatoen, eller uten dato/mengde).
+const ikkeMedTekst = (b: VareBeregning): string => {
+  const deler: string[] = [];
+  const etter = b.ikkeMed.etterReferanse;
+  if (etter.length > 0) {
+    const datoer = etter.slice(0, 3).map((u) => formatDato(u.dato)).join(", ");
+    deler.push(
+      `${etter.length === 1 ? "1 uttak" : `${etter.length} uttak`} etter referansedatoen (${datoer}${etter.length > 3 ? " …" : ""}) er ikke med i beregningen.`,
+    );
+  }
+  if (b.ikkeMed.utenData > 0) {
+    deler.push(
+      `${b.ikkeMed.utenData === 1 ? "1 uttak mangler" : `${b.ikkeMed.utenData} uttak mangler`} dato eller mengde og er ikke med.`,
+    );
+  }
+  return deler.join(" ");
 };
 
 // Styrker regnes internt om til mg. Små verdier vises i mikrog (0,075 mg → 75 mikrog).
@@ -504,6 +680,8 @@ export default function LagerbeholdningPage() {
   const [sammenslaing, setSammenslaing] = useState<Record<string, string>>(() => recordAv<string>(okt?.sammenslaing));
   const [showHelp, setShowHelp] = useState(false);
   const [openHistorikk, setOpenHistorikk] = useState<Record<string, boolean>>({});
+  // Utregningen er skjult til brukeren ber om å se den, så kortene ikke blir lange.
+  const [openUtregning, setOpenUtregning] = useState<Record<string, boolean>>({});
   const [sortering, setSortering] = useState<"navn" | "hastegrad">("navn");
   // Meny for «Svar til kunde» i hurtigoversikten og «Flere valg» på kortene.
   const [svarMeny, setSvarMeny] = useState<{ anchor: HTMLElement; b: VareBeregning } | null>(null);
@@ -786,6 +964,7 @@ export default function LagerbeholdningPage() {
     setStyrkeByVare({});
     setSammenslaing({});
     setOpenHistorikk({});
+    setOpenUtregning({});
     setFjernede(new Set());
     setRedigerTekst(false);
     setAngre(null);
@@ -941,6 +1120,27 @@ export default function LagerbeholdningPage() {
   const harInput = input.trim().length > 0;
   const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
+  // Med få legemidler viser kortene det samme som Hurtigoversikten, så oversikten brukes fra tre.
+  const visOversikt = visning.length >= 3;
+  // Enter eller pil ned/opp i et dosefelt hopper til neste/forrige legemiddel, så du kan taste doser
+  // nedover uten mus. Legemidler uten dosefelt (varierende dose) hoppes over.
+  const hoppTilDose = (
+    e: { key: string; nativeEvent: { isComposing: boolean }; preventDefault(): void; currentTarget: HTMLElement },
+    key: string,
+  ) => {
+    const steg = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!steg || e.nativeEvent.isComposing) return;
+    const naa = visning.findIndex((v) => v.key === key);
+    for (let i = naa + steg; i >= 0 && i < visning.length; i += steg) {
+      const el = doseInputRefs.current[visning[i].key];
+      if (!el) continue;
+      e.preventDefault();
+      el.focus();
+      el.select();
+      return;
+    }
+    if (e.key === "Enter") e.currentTarget.blur();
+  };
   const panelLukket = smal && harResultat && sammenfoldet;
   useEffect(() => {
     if (!harResultat) {
@@ -1483,7 +1683,8 @@ export default function LagerbeholdningPage() {
                   )}
                 </Box>
 
-                {/* Hurtigoversikt: alle legemidler på én linje */}
+                {/* Hurtigoversikt: alle legemidler på én linje (fra tre legemidler) */}
+                {visOversikt && (
                 <Paper variant="outlined" sx={{ borderRadius: "10px", overflow: "hidden", containerType: "inline-size" }}>
                   <Box
                     sx={{
@@ -1608,22 +1809,7 @@ export default function LagerbeholdningPage() {
                                       inputRef={(el: HTMLInputElement | null) => {
                                         doseInputRefs.current[b.key] = el;
                                       }}
-                                      // Enter eller pil ned/opp hopper til dosefeltet i neste/forrige rad, så du kan taste
-                                      // doser nedover uten mus. Rader med varierende dose hoppes over.
-                                      onKeyDown={(e) => {
-                                        const steg = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-                                        if (!steg || e.nativeEvent.isComposing) return;
-                                        const naa = visning.findIndex((v) => v.key === b.key);
-                                        for (let i = naa + steg; i >= 0 && i < visning.length; i += steg) {
-                                          const el = doseInputRefs.current[visning[i].key];
-                                          if (!el) continue;
-                                          e.preventDefault();
-                                          el.focus();
-                                          el.select();
-                                          return;
-                                        }
-                                        if (e.key === "Enter") e.currentTarget.blur();
-                                      }}
+                                      onKeyDown={(e) => hoppTilDose(e, b.key)}
                                       error={doseUgyldig(doseByVare[b.key])}
                                       title={
                                         doseUgyldig(doseByVare[b.key])
@@ -1701,6 +1887,7 @@ export default function LagerbeholdningPage() {
                     </Table>
                   </TableContainer>
                 </Paper>
+                )}
 
                 {visning.map((b) => {
                   const key = b.key;
@@ -2045,6 +2232,25 @@ export default function LagerbeholdningPage() {
                         </Box>
                       )}
 
+                      {(b.ikkeMed.etterReferanse.length > 0 || b.ikkeMed.utenData > 0) && (
+                        <Box
+                          role="status"
+                          sx={{
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 1,
+                            borderRadius: "8px",
+                            px: 1.75,
+                            py: 1,
+                            border: `1px solid ${alpha("#F5A623", 0.55)}`,
+                            backgroundColor: alpha("#F5A623", dark ? 0.12 : 0.1),
+                          }}
+                        >
+                          <WarningAmberIcon sx={{ fontSize: 18, mt: "1px", color: "#F5A623" }} />
+                          <Typography variant="body2">{ikkeMedTekst(b)}</Typography>
+                        </Box>
+                      )}
+
                       {harBeholdning && <Tidslinje b={b} kind={kind} dark={dark} />}
 
                       <Box
@@ -2144,6 +2350,12 @@ export default function LagerbeholdningPage() {
                             setDoseByVare((prev) => ({ ...prev, [key]: e.target.value }))
                           }
                           size="small"
+                          inputRef={(el: HTMLInputElement | null) => {
+                            if (!visOversikt) doseInputRefs.current[key] = el;
+                          }}
+                          onKeyDown={(e) => {
+                            if (!visOversikt) hoppTilDose(e, key);
+                          }}
                           error={doseUgyldig(doseByVare[key])}
                           helperText={
                             doseUgyldig(doseByVare[key]) ? "Skriv et tall, f.eks. 1, 0,5, 1/2, ½, 1x3 eller 1-0-1" : undefined
@@ -2412,6 +2624,7 @@ export default function LagerbeholdningPage() {
                         </Box>
                       </Box>
 
+
                       {harBeholdning && kind !== "gronn" && (
                         <Typography variant="caption" color="text.secondary">
                           Standardtekster vises når dekningen er {HAR_FATT_NOK_MIN_DAGER} dager eller mer.
@@ -2419,17 +2632,39 @@ export default function LagerbeholdningPage() {
                       )}
 
                   <Box sx={{ mt: 1 }}>
-                    <Button
-                      variant="text"
-                      size="small"
-                      onClick={() =>
-                        setOpenHistorikk((prev) => ({ ...prev, [key]: !prev[key] }))
-                      }
-                      endIcon={openHistorikk[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-                      sx={{ textTransform: "none" }}
-                    >
-                      {openHistorikk[key] ? "Skjul historikk" : "Vis historikk"}
-                    </Button>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1 }}>
+                      {harBeholdning && (
+                        <Button
+                          variant="text"
+                          size="small"
+                          aria-expanded={Boolean(openUtregning[key])}
+                          onClick={() => setOpenUtregning((prev) => ({ ...prev, [key]: !prev[key] }))}
+                          endIcon={openUtregning[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                          sx={{ textTransform: "none" }}
+                        >
+                          {openUtregning[key] ? "Skjul utregning" : "Vis utregning"}
+                        </Button>
+                      )}
+                      <Button
+                        variant="text"
+                        size="small"
+                        aria-expanded={Boolean(openHistorikk[key])}
+                        onClick={() =>
+                          setOpenHistorikk((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                        endIcon={openHistorikk[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                        sx={{ textTransform: "none" }}
+                      >
+                        {openHistorikk[key] ? "Skjul historikk" : "Vis historikk"}
+                      </Button>
+                    </Box>
+                    {harBeholdning && (
+                      <Collapse in={Boolean(openUtregning[key])} timeout="auto" unmountOnExit>
+                        <Box sx={{ mt: 1, mb: 0.5 }}>
+                          <Utregning b={b} kind={kind} dark={dark} referansedato={referansedato} />
+                        </Box>
+                      </Collapse>
+                    )}
                     <Collapse in={openHistorikk[key]} timeout="auto" unmountOnExit>
                       <TableContainer sx={{ mt: 1 }}>
                         <Table size="small">

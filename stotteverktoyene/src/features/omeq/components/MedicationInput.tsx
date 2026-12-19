@@ -4,6 +4,7 @@ import { Autocomplete, TextField, Box, Typography } from "@mui/material";
 import { buildProductIndex, parseMedicationInput } from "../lib/parseMedicationInput";
 import { ATC_PRODUCTS } from "../data/atcProducts";
 import { useVnrAutoPaste } from "../../../shared/hooks/useVnrAutoPaste";
+import { hentSistBrukt, lagreSistBrukt } from "../lib/sistBrukt";
 
 interface MedicationInputProps {
   value: string;
@@ -197,6 +198,22 @@ export const MedicationInput = ({
     return options.some((o) => o.value === trimmedValue);
   }, [options, trimmedValue]);
 
+  // Sist brukte preparater vises først når feltet er tomt.
+  const [sistBrukt, setSistBrukt] = useState<string[]>(() => hentSistBrukt());
+  useEffect(() => {
+    if (!isExactOptionSelected) return;
+    lagreSistBrukt(trimmedValue);
+    setSistBrukt(hentSistBrukt());
+  }, [isExactOptionSelected, trimmedValue]);
+  const sistBruktOptions = useMemo(
+    () =>
+      sistBrukt
+        .map((label) => options.find((o) => o.label === label))
+        .filter((o): o is SuggestionOption => Boolean(o)),
+    [sistBrukt, options],
+  );
+  const visSistBrukt = trimmedValue === "" && sistBruktOptions.length > 0;
+
   const lastAutoConvertedRef = useRef<string | null>(null);
   const lastAutoSelectedRef = useRef<string | null>(null);
 
@@ -353,6 +370,7 @@ export const MedicationInput = ({
       <Autocomplete
         freeSolo
         options={options}
+        groupBy={visSistBrukt ? () => "Sist brukt" : undefined}
         value={null}
         inputValue={value}
         open={open && !isExactOptionSelected}
@@ -366,11 +384,11 @@ export const MedicationInput = ({
           const opt = selected as SuggestionOption;
           onChange(opt.value);
         }}
-        filterOptions={(opts, state) =>
-          isExactOptionSelected
-            ? []
-            : getFilteredOptions(opts as SuggestionOption[], state.inputValue, productByVarenummer)
-        }
+        filterOptions={(opts, state) => {
+          if (isExactOptionSelected) return [];
+          if (visSistBrukt && state.inputValue.trim() === "") return sistBruktOptions;
+          return getFilteredOptions(opts as SuggestionOption[], state.inputValue, productByVarenummer);
+        }}
         renderInput={(params) => (
           <TextField
             {...params}
