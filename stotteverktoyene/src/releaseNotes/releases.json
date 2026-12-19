@@ -1,6 +1,6 @@
 [
   {
-    "id": "2026-12-19",
+    "id": "2026-12-19-5",
     "date": "2026-12-19",
     "summary": "OMEQ-beregningen varsler når et preparat ikke er med i summen, og er raskere å bruke.",
     "items": [
@@ -18,6 +18,18 @@
         "type": "forbedret",
         "title": "Angre og husk i fanen",
         "text": "Esc eller Nullstill kan angres i noen sekunder. Det du har fylt inn huskes i opptil 30 minutter i denne fanen, også om du går til en annen side og tilbake. Summen blir stående synlig når listen er lang, og hjelpeteksten om morfindråper vises bare for dråper."
+      }
+    ]
+  },
+  {
+    "id": "2026-12-19",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning bruker plassen bedre og beholder oppsettet også i små vinduer.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Lagerbeholdning i små vinduer",
+        "text": "Innlesingen blir stående til venstre og resultatene til høyre også i smalere vinduer, i stedet for å legge seg under hverandre. Siden bruker også bredden bedre."
       }
     ]
   },
