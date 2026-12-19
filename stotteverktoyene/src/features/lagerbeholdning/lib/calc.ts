@@ -68,13 +68,7 @@ export interface DoseSpec {
 
 const BROK_TEGN: Record<string, number> = { "½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3 };
 
-/**
- * Tolker en dose skrevet for hånd: «1», «0,5», «1/2», «1 1/2», «½» eller «1½».
- * Returnerer null når teksten ikke er et tall (da regnes det ikke ut noe).
- */
-export const parseDose = (raw: string): number | null => {
-  const s = raw.trim().replace(/,/g, ".").replace(/\s+/g, " ");
-  if (!s) return null;
+const parseEnkelDose = (s: string): number | null => {
   let m = s.match(/^(\d+(?:\.\d+)?)?\s*([½¼¾⅓⅔])$/);
   if (m) return (m[1] ? Number(m[1]) : 0) + BROK_TEGN[m[2]];
   m = s.match(/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/);
@@ -85,19 +79,57 @@ export const parseDose = (raw: string): number | null => {
   return /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : null;
 };
 
-/** Har brukeren skrevet noe i dosefeltet som ikke blir en dose over null? */
+/**
+ * Tolker en dose skrevet for hånd: «1», «0,5», «1/2», «1 1/2», «½» eller «1½».
+ * Også slik apotekfolk skriver doseringen:
+ *  - «1x3» (også «1×3» og «1*3»): 3 per dag. Tallene ganges.
+ *  - «1-0-1» eller «1-0-1-0»: morgen, middag, kveld (og natt). Tallene legges sammen. Det kreves
+ *    minst tre ledd, så «1-2» (en til to) ikke tolkes som tre.
+ *  - «1+1»: tallene legges sammen.
+ * Returnerer null når teksten ikke er et tall (da regnes det ikke ut noe).
+ */
+export const parseDose = (raw: string): number | null => {
+  const s = raw.trim().replace(/,/g, ".").replace(/\s+/g, " ");
+  if (!s) return null;
+
+  const faktorer = s.split(/\s*[x×*]\s*/i);
+  if (faktorer.length > 2) return null;
+  if (faktorer.length === 2) {
+    const a = parseEnkelDose(faktorer[0]);
+    const b = parseEnkelDose(faktorer[1]);
+    return a != null && b != null ? a * b : null;
+  }
+
+  if (/[+-]/.test(s)) {
+    const ledd = s.split(/\s*[-+]\s*/);
+    const minst = s.includes("+") ? 2 : 3;
+    if (ledd.length < minst || ledd.length > 4) return null;
+    const tall = ledd.map(parseEnkelDose);
+    return tall.every((t) => t != null) ? (tall as number[]).reduce((sum, t) => sum + t, 0) : null;
+  }
+
+  return parseEnkelDose(s);
+};
+
 /** Største dose som kan skrives i oversiktstabellen (antall per dag/uke). */
 export const DOSE_TABELL_MAKS = 100;
 
+const DOSE_TALL = "\\d{1,3}(?:[.,]\\d{0,2})?";
+const DOSE_SKILLE = "\\s?[x×*+-]\\s?";
+// Tall, evt. med skilletegn og flere tall, og et skilletegn på slutten mens det tastes («1x»).
+const DOSE_TABELL_RE = new RegExp(`^${DOSE_TALL}(?:${DOSE_SKILLE}${DOSE_TALL}){0,3}(?:${DOSE_SKILLE})?$`, "i");
+
 /**
- * Er teksten en gyldig dose i oversiktstabellen: bare tall (komma eller punktum som
- * desimaltegn), og ikke over `DOSE_TABELL_MAKS`. Tom tekst er lov, så feltet kan tømmes.
- * Brukes på hele den nye verdien, så innlimt tekst med noe annet enn tall avvises.
+ * Er teksten en gyldig dose i oversiktstabellen: tall (komma eller punktum som desimaltegn),
+ * eventuelt med «x», «+» eller «-» mellom (1x3, 1-0-1), og ikke over `DOSE_TABELL_MAKS`.
+ * Tom tekst er lov, så feltet kan tømmes. Brukes på hele den nye verdien, så innlimt tekst med
+ * noe annet enn tall og disse tegnene avvises. Er teksten halvferdig (f.eks. «1x»), slippes den
+ * gjennom til den kan tolkes.
  */
 export const doseTabellOk = (raw: string): boolean =>
-  raw === "" ||
-  (/^\d{1,3}(?:[.,]\d{0,2})?$/.test(raw) && Number(raw.replace(",", ".")) <= DOSE_TABELL_MAKS);
+  raw === "" || (DOSE_TABELL_RE.test(raw) && (parseDose(raw) ?? 0) <= DOSE_TABELL_MAKS);
 
+/** Har brukeren skrevet noe i dosefeltet som ikke blir en dose over null? */
 export const doseUgyldig = (raw: string | undefined): boolean =>
   Boolean(raw && raw.trim()) && (parseDose(raw ?? "") ?? 0) <= 0;
 
