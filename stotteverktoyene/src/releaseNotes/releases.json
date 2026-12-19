@@ -1,5 +1,17 @@
 [
   {
+    "id": "2026-12-19-4",
+    "date": "2026-12-19",
+    "summary": "Migrene-fanen i Produkt og råd er bygget om fra PDF til en fane du kan søke i.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Migrene som egen fane, ikke PDF",
+        "text": "Dosering, maks utlevering for 3 måneder, kommentarer og refusjon står nå som oversiktlige kort per virkestoff. Du kan søke på virkestoff eller merkenavn (for eksempel Imigran eller Vydura) og velge bare triptaner eller gepanter. Veiledningen, kontrollpunktene og refusjonsoversikten ligger under kortene. Innholdet er det samme som i PDF-en."
+      }
+    ]
+  },
+  {
     "id": "2026-12-16-2",
     "date": "2026-12-16",
     "summary": "Du kan rette preparatnavnet rett i standardteksten, og dosering tas bort automatisk når flere preparater er valgt.",
