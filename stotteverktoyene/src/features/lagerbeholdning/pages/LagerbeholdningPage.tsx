@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { useOpenBeside } from "../../../app/splitBridge";
 import {
   Alert,
   Box,
@@ -641,6 +642,8 @@ export default function LagerbeholdningPage() {
   );
 
   const navigate = useNavigate();
+  // I delt visning åpnes standardteksten i det andre vinduet, så beregningen blir stående.
+  const openBeside = useOpenBeside();
 
   const eksempel = useMemo(() => lagEksempel(), []);
   // Innlimt tekst og doser huskes i fanen (sessionStorage) mens du er innom Standardtekster og tilbake.
@@ -1067,9 +1070,11 @@ export default function LagerbeholdningPage() {
       setOpeningStandardtekstKey(null);
       // Bare malens tittel logges, aldri legemiddelnavn eller tall fra listen.
       void logItem("lagerbeholdning", "view", `standardtekst_${templateTitle}`, `Standardtekst fra lager: ${templateTitle}`);
-      navigate("/standardtekster", { state: { lagerPrefill: payload } });
+      if (!openBeside("/standardtekster", { lagerPrefill: payload })) {
+        navigate("/standardtekster", { state: { lagerPrefill: payload } });
+      }
     },
-    [navigate],
+    [navigate, openBeside],
   );
 
   // Standardtekst kan inneholde flere preparater – også ulike legemidler. Finnes det

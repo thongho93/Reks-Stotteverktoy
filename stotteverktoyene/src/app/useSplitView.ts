@@ -5,6 +5,17 @@ import { useMediaQuery } from "@mui/material";
 export const SPLIT_FRAME_NAME = "reks-split-pane";
 /** Panelet forteller hovedvinduet hvilken adresse det står på. */
 export const SPLIT_PATH_MESSAGE = "reks-split-path";
+/** Panelet forteller hovedvinduet at brukeren jobber der nå (klikk, fokus eller tastetrykk). */
+export const SPLIT_FOCUS_MESSAGE = "reks-split-focus";
+/** Panelet ber hovedvinduet bytte aktivt vindu (F6). */
+export const SPLIT_SWITCH_MESSAGE = "reks-split-switch";
+/** Hovedvinduet ber panelet åpne en side, eventuelt med data (router-state). */
+export const SPLIT_NAVIGATE_MESSAGE = "reks-split-navigate";
+/** Panelet ber hovedvinduet åpne en side, eventuelt med data. */
+export const SPLIT_OPEN_MAIN_MESSAGE = "reks-split-open-main";
+
+/** Hvilket av de to vinduene brukeren jobber i. */
+export type SplitPaneId = "main" | "panel";
 
 /** Er denne kopien av appen høyre panel i delt visning? */
 export function isSplitEmbedded(): boolean {
@@ -62,6 +73,8 @@ export function useSplitView() {
   // monteres på nytt med riktig side. `state.path` følger med mens du navigerer i panelet.
   const [entryPath, setEntryPath] = React.useState(() => state.path);
   const [openCount, setOpenCount] = React.useState(0);
+  // Vinduet brukeren jobber i. Lagres ikke: etter en omlasting er det hovedvinduet som har fokus.
+  const [activePaneRaw, setActivePane] = React.useState<SplitPaneId>("main");
   // Skjermen er bred nok. Under grensen skjules panelet, men valget huskes.
   const wide = useMediaQuery(SPLIT_MEDIA_QUERY);
   const tall = useMediaQuery(STACK_MEDIA_QUERY);
@@ -78,6 +91,8 @@ export function useSplitView() {
     setState((s) => ({ ...s, open: true, path }));
     setEntryPath(path);
     setOpenCount((n) => n + 1);
+    // Åpner du en side i panelet, er det der du skal jobbe videre.
+    setActivePane("panel");
   }, []);
   const close = React.useCallback(() => setState((s) => ({ ...s, open: false })), []);
   const toggle = React.useCallback(() => {
@@ -98,6 +113,9 @@ export function useSplitView() {
   return {
     /** Panelet er på og skjermen bred nok. */
     active: state.open && wide,
+    /** Vinduet brukeren jobber i. Alltid «main» når delt visning er av. */
+    activePane: (state.open && wide ? activePaneRaw : "main") as SplitPaneId,
+    setActivePane,
     /** Skjermen er bred nok til at delt visning kan brukes. */
     available: wide,
     open: state.open,

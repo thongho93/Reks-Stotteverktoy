@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useOpenBeside } from "../../../app/splitBridge";
 import {
   Alert,
   AlertTitle,
@@ -160,6 +161,8 @@ const extractVedtakNumber = (text: string): string => {
 
 export default function OMEQPage() {
   const navigate = useNavigate();
+  // I delt visning åpnes standardteksten i det andre vinduet, så beregningen blir stående.
+  const openBeside = useOpenBeside();
   const location = useLocation();
   // Preparater, doser og vedtak huskes i denne fanen i opptil 30 minutter (se lib/okt.ts).
   const [okt] = useState(() => hentOkt());
@@ -518,12 +521,14 @@ export default function OMEQPage() {
       // ignore
     }
 
-    navigate("/standardtekster", {
-      state: {
-        omeqPrefill: payload,
-      },
-    });
-  }, [canOpenOmeqStandardtekst, navigate, selectedPreparats, totalOmeqText, vedtakOmeq]);
+    if (!openBeside("/standardtekster", { omeqPrefill: payload })) {
+      navigate("/standardtekster", {
+        state: {
+          omeqPrefill: payload,
+        },
+      });
+    }
+  }, [canOpenOmeqStandardtekst, navigate, openBeside, selectedPreparats, totalOmeqText, vedtakOmeq]);
 
   const formatFactor = (n: number) => {
     // display with comma for decimals

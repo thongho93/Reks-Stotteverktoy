@@ -1,5 +1,27 @@
 [
   {
+    "id": "2026-12-20",
+    "date": "2026-12-20",
+    "summary": "Delt visning er blitt tydeligere: du ser hvilket vindu du jobber i, og standardtekster åpnes ved siden av.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Topplinje på hvert vindu",
+        "text": "Hvert vindu har en smal linje med sidenavn og knapper for å bytte plass, legge sidene over hverandre eller ved siden av hverandre, gjøre siden til hovedside og lukke."
+      },
+      {
+        "type": "forbedret",
+        "title": "Du ser hvilket vindu som er aktivt",
+        "text": "Vinduet du jobber i er markert. Trykk F6 for å hoppe mellom vinduene, så går Ctrl + V og Esc alltid til riktig side."
+      },
+      {
+        "type": "forbedret",
+        "title": "Standardtekst åpnes i det andre vinduet",
+        "text": "Trykker du på en standardtekst fra OMEQ eller Lagerbeholdning i delt visning, åpnes den i det andre vinduet, og beregningen blir stående."
+      }
+    ]
+  },
+  {
     "id": "2026-12-19-4",
     "date": "2026-12-19",
     "summary": "Migrene-fanen i Produkt og råd er bygget om fra PDF til en fane du kan søke i.",
