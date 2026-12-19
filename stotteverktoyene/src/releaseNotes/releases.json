@@ -1,5 +1,17 @@
 [
   {
+    "id": "2026-12-19",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning bruker plassen bedre og beholder oppsettet også i små vinduer.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Lagerbeholdning i små vinduer",
+        "text": "Innlesingen blir stående til venstre og resultatene til høyre også i smalere vinduer, i stedet for å legge seg under hverandre. Siden bruker også bredden bedre."
+      }
+    ]
+  },
+  {
     "id": "2026-12-16-2",
     "date": "2026-12-16",
     "summary": "Du kan rette preparatnavnet rett i standardteksten, og dosering tas bort automatisk når flere preparater er valgt.",

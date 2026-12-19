@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -38,7 +38,6 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import AddIcon from "@mui/icons-material/Add";
@@ -56,6 +55,9 @@ import ContentPasteIcon from "@mui/icons-material/ContentPaste";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 
 import { pageFrameSx } from "../../../app/pageLayout";
+
+/** Bredden (px) siden må ha for at innlesingspanelet skal ligge til venstre for resultatene. */
+const TO_KOLONNER_FRA = 480;
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
 import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
@@ -500,8 +502,20 @@ export default function LagerbeholdningPage() {
   const [fjernede, setFjernede] = useState<ReadonlySet<string>>(() => new Set());
   // Rå tekst i stedet for uttakslisten, for å rette opp innlimt tekst for hånd.
   const [redigerTekst, setRedigerTekst] = useState(false);
-  // Smale skjermer: innlesingspanelet ligger over resultatene og foldes sammen etter innliming.
-  const smal = useMediaQuery("(max-width:1199.95px)");
+  // Bare når siden er så smal at kolonnene må stables (telefonbredde) ligger innlesingspanelet over
+  // resultatene og foldes sammen etter innliming. Måles på selve siden, ikke vinduet, slik at det
+  // også stemmer i delt visning.
+  const rammeRef = useRef<HTMLDivElement>(null);
+  const [smal, setSmal] = useState(false);
+  useLayoutEffect(() => {
+    const el = rammeRef.current;
+    if (!el) return;
+    const mal = () => setSmal(el.clientWidth < TO_KOLONNER_FRA);
+    mal();
+    const observer = new ResizeObserver(mal);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [sammenfoldet, setSammenfoldet] = useState(false);
   const autoSammenfoldetRef = useRef(false);
   // Legemiddelkort: åpne/lukkede. Standard er åpne ved få legemidler og lukkede ved mange.
@@ -1005,12 +1019,24 @@ export default function LagerbeholdningPage() {
           </Paper>
         </Collapse>
 
+        <Box ref={rammeRef} sx={{ containerType: "inline-size", width: "100%" }}>
         <Box
           sx={{
             display: "grid",
-            gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(240px, 270px) minmax(0, 1fr)" },
-            gap: 3,
+            gridTemplateColumns: "minmax(0, 1fr)",
+            gap: 2,
             alignItems: "start",
+            // To kolonner så lenge det går. Panelet til venstre vokser med bredden.
+            [`@container (min-width: ${TO_KOLONNER_FRA}px)`]: {
+              gridTemplateColumns: "minmax(190px, 220px) minmax(0, 1fr)",
+            },
+            "@container (min-width: 720px)": {
+              gridTemplateColumns: "minmax(240px, 270px) minmax(0, 1fr)",
+              gap: 3,
+            },
+            "@container (min-width: 1100px)": {
+              gridTemplateColumns: "minmax(280px, 320px) minmax(0, 1fr)",
+            },
           }}
         >
           {/* Venstre: innlesing */}
@@ -1019,13 +1045,12 @@ export default function LagerbeholdningPage() {
             aria-label="Innlesing"
             variant="outlined"
             sx={{
-              p: 2.5,
+              p: { xs: 2, md: 2.5 },
               borderRadius: "10px",
               display: "flex",
               flexDirection: "column",
               gap: 2,
-              position: { lg: "sticky" },
-              top: { lg: 16 },
+              [`@container (min-width: ${TO_KOLONNER_FRA}px)`]: { position: "sticky", top: 16 },
             }}
           >
             <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1 }}>
@@ -1229,12 +1254,12 @@ export default function LagerbeholdningPage() {
                   variant="outlined"
                   sx={{
                     borderRadius: "10px",
-                    px: { xs: 2.5, md: 5 },
-                    py: { xs: 4, md: 7 },
+                    px: { xs: 2, md: 4 },
+                    py: { xs: 3, md: 5 },
                     display: "flex",
                     flexDirection: "column",
-                    alignItems: "center",
-                    gap: 4,
+                    alignItems: "stretch",
+                    gap: 3,
                     textAlign: "center",
                   }}
                 >
@@ -1245,7 +1270,7 @@ export default function LagerbeholdningPage() {
                     <Typography
                       variant="body1"
                       color="text.secondary"
-                      sx={{ mt: 1, mx: "auto", maxWidth: 520 }}
+                      sx={{ mt: 1, mx: "auto", maxWidth: 640 }}
                     >
                       Preparater med samme virkestoff og styrke slås sammen automatisk, og du ser hvor
                       lenge kunden har nok.
@@ -1254,7 +1279,6 @@ export default function LagerbeholdningPage() {
                   <Box
                     sx={{
                       width: "100%",
-                      maxWidth: 860,
                       border: "2px dashed",
                       borderColor: alpha(TEAL, 0.5),
                       borderRadius: "10px",
@@ -1298,11 +1322,12 @@ export default function LagerbeholdningPage() {
                       m: 0,
                       p: 0,
                       width: "100%",
-                      maxWidth: 860,
                       display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                      // Tre steg ved siden av hverandre så lenge det er plass; kortene krymper heller enn å stables.
+                      gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                       gap: 2,
                       textAlign: "left",
+                      [`@container (max-width: ${TO_KOLONNER_FRA - 1}px)`]: { gridTemplateColumns: "minmax(0, 1fr)" },
                     }}
                   >
                     {[
@@ -1324,7 +1349,7 @@ export default function LagerbeholdningPage() {
                         key={steg.t}
                         sx={{
                           borderRadius: "8px",
-                          p: 2.5,
+                          p: { xs: 1.5, md: 2.5 },
                           display: "flex",
                           flexDirection: "column",
                           gap: 1.25,
@@ -1667,6 +1692,7 @@ export default function LagerbeholdningPage() {
                       variant="outlined"
                       sx={{
                         p: { xs: 2, md: 3 },
+                        containerType: "inline-size",
                         borderRadius: "10px",
                         borderLeft: `4px solid ${accent}`,
                         display: "flex",
@@ -1913,13 +1939,13 @@ export default function LagerbeholdningPage() {
                         sx={{
                           display: "flex",
                           flexWrap: "wrap",
-                          gap: 3,
+                          gap: 2.5,
                           alignItems: "stretch",
                         }}
                       >
                         <Box
                           sx={{
-                            flex: "1 1 300px",
+                            flex: "1 1 260px",
                             borderRadius: "8px",
                             p: 2,
                             backgroundColor: dark ? alpha("#fff", 0.04) : "#F6F9F9",
@@ -2223,12 +2249,12 @@ export default function LagerbeholdningPage() {
                   </Box>
                         </Box>
 
-                        <Box sx={{ flex: "2 1 420px" }}>
+                        <Box sx={{ flex: "1.3 1 280px" }}>
                           {harBeholdning ? (
                             <Box
                               sx={{
                                 display: "grid",
-                                gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
+                                gridTemplateColumns: "repeat(auto-fit, minmax(112px, 1fr))",
                                 gap: 1.5,
                               }}
                             >
@@ -2344,6 +2370,7 @@ export default function LagerbeholdningPage() {
               </>
             )}
           </Box>
+        </Box>
         </Box>
 
         {/* Valg av preparater: fra flere preparater i gruppa og fra andre legemidler */}
