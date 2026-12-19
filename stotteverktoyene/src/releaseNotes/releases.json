@@ -1,5 +1,27 @@
 [
   {
+    "id": "2026-12-19",
+    "date": "2026-12-19",
+    "summary": "OMEQ-beregningen varsler når et preparat ikke er med i summen, og er raskere å bruke.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Varsel når summen er ufullstendig",
+        "text": "Mangler et preparat dose eller styrke, eller er det ikke støttet, står det nå «1 av 2 preparater er med» over summen, med årsak under. Da vises ikke «Vedtaket dekker» før alle preparatene er regnet med."
+      },
+      {
+        "type": "forbedret",
+        "title": "Raskere inntasting",
+        "text": "Skriver du bare preparatnavnet, kan du velge styrke med én knapp. Døgndosen kan skrives som 2x4, 1-0-1, 1+1 eller 1/2, og Enter i døgndose legger til neste preparat. Når preparatfeltet er tomt, kommer de siste preparatene du brukte først."
+      },
+      {
+        "type": "forbedret",
+        "title": "Angre og husk i fanen",
+        "text": "Esc eller Nullstill kan angres i noen sekunder. Det du har fylt inn huskes i opptil 30 minutter i denne fanen, også om du går til en annen side og tilbake. Summen blir stående synlig når listen er lang, og hjelpeteksten om morfindråper vises bare for dråper."
+      }
+    ]
+  },
+  {
     "id": "2026-12-16-2",
     "date": "2026-12-16",
     "summary": "Du kan rette preparatnavnet rett i standardteksten, og dosering tas bort automatisk når flere preparater er valgt.",

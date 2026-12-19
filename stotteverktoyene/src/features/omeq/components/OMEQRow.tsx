@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -21,7 +22,7 @@ import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 
 import { MedicationInput } from "./MedicationInput";
 import { buildProductIndex, parseMedicationInput } from "../lib/parseMedicationInput";
-import { formToRoute } from "../data/atcProducts";
+import { ATC_PRODUCTS, formToRoute } from "../data/atcProducts";
 import { OPIOIDS } from "../data/opioids";
 import { calculateOMEQ } from "../lib/calc";
 import { isDoseProduct, isDropForm, isParenteralForm, parenteralDoseUnit, parseDoseInput } from "../lib/doseUnit";
@@ -40,6 +41,8 @@ interface Props {
   autoFocusMedicationInput?: boolean;
   autoPasteNumericClipboard?: boolean;
   onRemove?: () => void;
+  // Enter i døgndose-feltet når dosen er gyldig (siden legger da til en ny rad om dette er siste).
+  onDoseEnter?: () => void;
 }
 
 export const OMEQRow = ({
@@ -48,6 +51,7 @@ export const OMEQRow = ({
   autoFocusMedicationInput,
   autoPasteNumericClipboard,
   onRemove,
+  onDoseEnter,
 }: Props) => {
   const productIndex = useMemo(() => buildProductIndex(), []);
 
@@ -116,16 +120,16 @@ export const OMEQRow = ({
   })();
 
   useEffect(() => {
-    // When the user selects a valid product (or it becomes uniquely identified),
-    // automatically move focus to "Antall per døgn" for faster input.
+    // Når produktet og styrken er kjent, hopper vi til «Antall per døgn» for raskere inntasting.
+    // Står det bare et navn uten styrke, blir markøren i feltet så du kan skrive videre eller
+    // velge styrke med knappene under.
     if (isPatch) return;
+    if (!parsed.product || !parsed.strength) return;
 
-    const key = parsed.product
-      ? `${parsed.product.atcCode ?? ""}|${parsed.product.name ?? ""}|${parsed.product.form ?? ""}`
-      : "";
+    const key = `${parsed.product.atcCode ?? ""}|${parsed.product.name ?? ""}|${parsed.product.form ?? ""}|${parsed.strength.value}${parsed.strength.unit}${parsed.strength.perMl ? "/ml" : ""}`;
 
-    // Only focus when we transition to a new selected product
-    if (!key || key === prevSelectedProductKeyRef.current) return;
+    // Only focus when we transition to a new selected product/strength
+    if (key === prevSelectedProductKeyRef.current) return;
 
     prevSelectedProductKeyRef.current = key;
 
@@ -134,7 +138,7 @@ export const OMEQRow = ({
       doseInputRef.current?.focus();
       doseInputRef.current?.select?.();
     });
-  }, [parsed.product, isPatch]);
+  }, [parsed.product, parsed.strength, isPatch]);
 
   const requestDoseFocusFromAutoVnr = useCallback(() => {
     autoVnrFocusRequestedRef.current = true;
@@ -269,11 +273,40 @@ export const OMEQRow = ({
     return String(rounded);
   }, [result.omeq]);
 
+  // Gjenkjent preparat uten styrke (f.eks. bare «Dolcontin»): vis styrkene som finnes som knapper.
+  const strengthChoices = useMemo(() => {
+    const prod = parsed.product;
+    if (!prod || parsed.strength) return [];
+
+    const raws = (ATC_PRODUCTS[prod.atcCode] ?? []).filter(
+      (p) => p.name === prod.name && p.form === prod.form,
+    );
+    const base = `${prod.name}${prod.form ? ` ${prod.form}` : ""}`;
+    const seen = new Set<string>();
+    const out: { strength: string; text: string }[] = [];
+
+    for (const raw of raws) {
+      for (const v of raw.variants ?? []) {
+        if (!v.strength || seen.has(v.strength)) continue;
+        seen.add(v.strength);
+        const vnr = v.productNumbers?.[0];
+        out.push({ strength: v.strength, text: `${base} ${v.strength}${vnr ? ` (${vnr})` : ""}` });
+      }
+      for (const st of raw.strengths ?? []) {
+        if (seen.has(st)) continue;
+        seen.add(st);
+        out.push({ strength: st, text: `${base} ${st}` });
+      }
+    }
+    return out.slice(0, 14);
+  }, [parsed.product, parsed.strength]);
+
   const statusText = useMemo(() => {
     if (!parsed.product) return "";
 
     switch (result.reason) {
       case "missing-strength":
+        if (strengthChoices.length > 0) return "";
         return isPatch
           ? "Fant ikke plasterstyrke (µg/time) for preparatet."
           : "Fant ikke styrke (mg) for preparatet.";
@@ -284,7 +317,7 @@ export const OMEQRow = ({
       case "unsupported-hydromorphone-parenteral":
       case "unsupported-ketobemidone":
       case "unsupported-morphine-drops-or-parenteral":
-        return "Ikke støttet i enkel beregning enda.";
+        return "Ikke støttet i beregningen ennå. Regn ut manuelt og sjekk OMEQ-tabellen øverst på siden.";
       case "no-route":
         return "Fant ikke administrasjonsvei for preparatet.";
       case "no-omeq-factor":
@@ -294,7 +327,7 @@ export const OMEQRow = ({
       default:
         return "";
     }
-  }, [parsed.product, result.reason, isPatch, doseOverLimit]);
+  }, [parsed.product, result.reason, isPatch, strengthChoices.length]);
 
   // Kort nok til å stå under dosefeltet uten å brytes over mange linjer.
   const doseHintText = isParenteral
@@ -307,6 +340,9 @@ export const OMEQRow = ({
   const infoText = useMemo(() => {
     if (!matchedOpioid?.helpText) return "";
 
+    // Noen tekster gjelder bare bestemte formuleringer (f.eks. morfindråper, ikke tabletter).
+    if (matchedOpioid.helpTextForms && !matchedOpioid.helpTextForms.includes(formLower)) return "";
+
     // Bruk den valgte doseenheten (tbl, kps, dose …) i stedet for et fast ord.
     const helpText = matchedOpioid.helpText.replaceAll("{enhet}", doseUnit);
 
@@ -317,7 +353,7 @@ export const OMEQRow = ({
     if (result.reason === "ok" || result.reason === "missing-input") return helpText;
 
     return "";
-  }, [isPatch, matchedOpioid?.helpText, result.reason, doseUnit]);
+  }, [isPatch, matchedOpioid?.helpText, matchedOpioid?.helpTextForms, formLower, result.reason, doseUnit]);
 
   const doseLooksLikeMg = useMemo(() => {
     return isBlockedByOverLimit;
@@ -434,6 +470,28 @@ export const OMEQRow = ({
               {hintText}
             </Typography>
           )}
+          {strengthChoices.length > 0 && (
+            <Box
+              role="group"
+              aria-label="Velg styrke"
+              sx={{ mt: 1, px: 0.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.75 }}
+            >
+              <Typography variant="body2" color="text.secondary" sx={{ mr: 0.5 }}>
+                Velg styrke:
+              </Typography>
+              {strengthChoices.map((c) => (
+                <Chip
+                  key={c.strength}
+                  label={c.strength}
+                  size="small"
+                  clickable
+                  variant="outlined"
+                  color="primary"
+                  onClick={() => onChange({ ...value, medicationText: c.text })}
+                />
+              ))}
+            </Box>
+          )}
         </Box>
 
         {!isPatch && (
@@ -455,7 +513,13 @@ export const OMEQRow = ({
                   inputMode: "text",
                   "aria-label": "Døgndose",
                   onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
-                    if (e.key === "Enter") commitDoseProduct();
+                    if (e.key === "Enter") {
+                      commitDoseProduct();
+                      if (dailyDose != null && !isBlockedByOverLimit) {
+                        e.preventDefault();
+                        onDoseEnter?.();
+                      }
+                    }
                   },
                   style: { textAlign: "center", fontWeight: 600 },
                 }}
