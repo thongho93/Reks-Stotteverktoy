@@ -3,6 +3,7 @@ import KeyboardArrowDownRoundedIcon from "@mui/icons-material/KeyboardArrowDownR
 import { arrayMove } from "@dnd-kit/sortable";
 import { useLocation, useNavigate } from "react-router-dom";
 import MedicationRoundedIcon from "@mui/icons-material/MedicationRounded";
+import PsychologyRoundedIcon from "@mui/icons-material/PsychologyRounded";
 import RestaurantRoundedIcon from "@mui/icons-material/RestaurantRounded";
 import ChildFriendlyRoundedIcon from "@mui/icons-material/ChildFriendlyRounded";
 import PregnantWomanRoundedIcon from "@mui/icons-material/PregnantWomanRounded";
@@ -15,8 +16,9 @@ import NutritionProductFinder from "../components/NutritionProductFinder";
 import KnuseDelisteTab from "../components/KnuseDelisteTab";
 import TryggmammaTab from "../components/TryggmammaTab";
 import MelkeerstatningTab from "../components/MelkeerstatningTab";
+import MigreneTab from "../components/MigreneTab";
 import TilbakemeldingPage from "../../tilbakemelding/pages/TilbakemeldingPage";
-import FagligDocView, { type FagligDocViewDoc } from "../components/FagligDocView";
+import FagligDocView from "../components/FagligDocView";
 import FagligTabBar, {
   HOME_TAB_KEY,
   PRODUCT_TAB_KEY,
@@ -199,15 +201,6 @@ const parseEmbedInput = (rawInput: string): { url: string; suggestedTitle: strin
 
 
 
-
-// Fast fane: PDF-en følger appen (public/dokumenter) og trenger ikke Firestore.
-const MIGRENE_DOC: FagligDocViewDoc = {
-  id: MIGRENE_TAB_ID,
-  title: "Legemidler ved migrenebehandling",
-  kind: "pdf",
-  content: "",
-  url: "/dokumenter/Legemidler%20ved%20migrenebehandling.pdf",
-};
 
 const searchProducts = (list: AdviceProduct[], query: string): AdviceProduct[] => {
   const normalizedQuery = normalizeSearch(query);
@@ -870,8 +863,8 @@ export default function ProduktOgRadPage() {
         Icon: ContentCutRoundedIcon,
       },
       [MIGRENE_TAB_ID]: {
-        description: "Legemidler ved migrenebehandling.",
-        Icon: PictureAsPdfRoundedIcon,
+        description: "Dosering, maks utlevering og refusjon ved migrenelegemidler.",
+        Icon: PsychologyRoundedIcon,
       },
     };
     const docTiles = orderedTabIds.flatMap((id): HomeTile[] => {
@@ -1231,11 +1224,7 @@ export default function ProduktOgRadPage() {
               ) : selectedFagligDocId === "__tryggmamma__" ? (
                 <TryggmammaTab />
               ) : selectedFagligDocId === MIGRENE_TAB_ID ? (
-                <FagligDocView
-                  doc={MIGRENE_DOC}
-                  titleInputRef={fagligTitleInputRef}
-                  onChangeText={updateSelectedTextDoc}
-                />
+                <MigreneTab />
               ) : selectedFagligDoc ? (
                 <FagligDocView doc={selectedFagligDoc} titleInputRef={fagligTitleInputRef} onChangeText={updateSelectedTextDoc} />
               ) : (
