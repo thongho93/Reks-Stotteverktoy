@@ -1,5 +1,61 @@
 [
   {
+    "id": "2026-12-19-3",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning viser hvordan tallene regnes ut og sier fra om uttak som ikke er med.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Utregningen vises på kortet",
+        "text": "Trykk «Vis utregning» under et legemiddel for å se regnestykket i to steg: hentet − brukt = beholdning, og beholdning ÷ forbruk per dag = dager igjen. Hvert ledd har en forklaring, så du raskt kan kontrollere tallet."
+      },
+      {
+        "type": "forbedret",
+        "title": "Varsel om uttak som ikke er med",
+        "text": "Uttak med dato etter referansedatoen eller uten dato og mengde, og annullerte uttak, nevnes nå på selve kortet. Gruppen i uttakslisten åpner seg selv når noe ikke telles."
+      },
+      {
+        "type": "forbedret",
+        "title": "Mindre dobbel visning",
+        "text": "Hurtigoversikten vises først fra tre legemidler, siden kortene viser det samme ved færre. Uttakslisten til venstre er lukket som standard når det er flere legemidler."
+      }
+    ]
+  },
+  {
+    "id": "2026-12-19-2",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning husker uttakene og dosene dine når du går til Standardtekster og tilbake, og dosene er raskere å skrive.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Lagerbeholdning husker det du har limt inn",
+        "text": "Du kan trykke «Svar», gå til Standardtekster og komme tilbake uten å miste uttak og doser. Alt huskes bare i denne fanen, i opptil 30 minutter, og «Nullstill alt» fjerner det med en gang."
+      },
+      {
+        "type": "forbedret",
+        "title": "Raskere å skrive doser",
+        "text": "Skriv dosen som 1x3 eller 1-0-1. Trykk Enter eller pil ned for å hoppe til neste legemiddel, og markøren står i første dosefelt etter innliming."
+      },
+      {
+        "type": "forbedret",
+        "title": "Hurtigoversikten i smale vinduer",
+        "text": "Hvert legemiddel vises som en egen blokk i smale vinduer, så navn, status og dekning alltid er synlige."
+      }
+    ]
+  },
+  {
+    "id": "2026-12-19",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning bruker plassen bedre og beholder oppsettet også i små vinduer.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Lagerbeholdning i små vinduer",
+        "text": "Innlesingen blir stående til venstre og resultatene til høyre også i smalere vinduer, i stedet for å legge seg under hverandre. Siden bruker også bredden bedre."
+      }
+    ]
+  },
+  {
     "id": "2026-12-16-2",
     "date": "2026-12-16",
     "summary": "Du kan rette preparatnavnet rett i standardteksten, og dosering tas bort automatisk når flere preparater er valgt.",
