@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -146,14 +146,162 @@ const formatTall = (n: number): string => {
   return String(rounded).replace(".", ",");
 };
 
-// Forklarer hvorfor tallene på kortet ble som de ble, så de kan kontrolleres på et blikk.
-const utregningTekst = (b: VareBeregning): string => {
-  if (b.beholdning == null || b.dagligForbruk == null || b.dagerSidenForsteUttak == null) return "";
+// Utregningen som et regnestykke i to steg. Hvert ledd har en liten forklaring over verdien, så det
+// går an å kontrollere tallene på et blikk.
+function Ledd({
+  label,
+  verdi,
+  kind,
+  dark,
+  fremhev,
+}: {
+  label: string;
+  verdi: string;
+  kind: StatusKind;
+  dark: boolean;
+  fremhev?: boolean;
+}) {
+  const c = STATUS_FARGER[kind];
+  return (
+    <Box
+      sx={{
+        borderRadius: "8px",
+        px: 1.25,
+        py: 0.75,
+        minWidth: 0,
+        backgroundColor: fremhev ? alpha(c.main, dark ? 0.14 : 0.09) : dark ? alpha("#fff", 0.05) : "#EEF3F3",
+      }}
+    >
+      <Typography component="div" sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}>
+        {label}
+      </Typography>
+      <Typography
+        component="div"
+        sx={{
+          fontSize: 15,
+          lineHeight: "20px",
+          fontWeight: fremhev ? 700 : 600,
+          fontVariantNumeric: "tabular-nums",
+          color: fremhev ? (dark ? c.dark : c.light) : "text.primary",
+        }}
+      >
+        {verdi}
+      </Typography>
+    </Box>
+  );
+}
+
+// Regnetegn og leddet etter det holdes sammen, så et tegn aldri blir stående alene på slutten av en linje.
+function EtterTegn({ tegn, children }: { tegn: string; children: ReactNode }) {
+  return (
+    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}>
+      <Box component="span" aria-hidden sx={{ fontSize: 18, fontWeight: 500, color: "text.secondary" }}>
+        {tegn}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+function UtregningRad({ tittel, children }: { tittel: string; children: ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "88px minmax(0, 1fr)",
+        columnGap: 1.5,
+        rowGap: 0.5,
+        alignItems: "center",
+        "@container (max-width: 520px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+      }}
+    >
+      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}>{tittel}</Typography>
+      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>{children}</Box>
+    </Box>
+  );
+}
+
+function Utregning({
+  b,
+  kind,
+  dark,
+  referansedato,
+}: {
+  b: VareBeregning;
+  kind: StatusKind;
+  dark: boolean;
+  referansedato: Date;
+}) {
+  if (b.beholdning == null || b.dagligForbruk == null || b.forbrukSaLangt == null || b.dagerSidenForsteUttak == null) {
+    return null;
+  }
   const enhet = b.enhet || "enheter";
-  const forste = `${formatTall(b.totaltHentet)} ${enhet} hentet − ${formatTall(b.dagligForbruk)} ${enhet}/dag × ${b.dagerSidenForsteUttak} dager siden første uttak ${formatDato(b.forsteUttak)} = ${formatTall(b.beholdning)} ${enhet}.`;
-  if (b.beholdning <= 0 || b.dagerIgjen == null) return forste;
-  return `${forste} ${formatTall(b.beholdning)} ${enhet} ÷ ${formatTall(b.dagligForbruk)} ${enhet}/dag = ${heleDager(b.dagerIgjen)} dager igjen.`;
-};
+  const perDag = `${formatTall(b.dagligForbruk)} ${enhet}/dag`;
+  const beholdning = `${formatTall(b.beholdning)} ${enhet}`;
+  const tomt = b.beholdning <= 0 || b.dagerIgjen == null;
+  return (
+    <Box
+      aria-label="Utregning"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.25,
+        borderRadius: "8px",
+        border: 1,
+        borderColor: "divider",
+        px: 2,
+        py: 1.5,
+      }}
+    >
+      <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Slik er det regnet</Typography>
+
+      <UtregningRad tittel="Beholdning">
+        <Ledd
+          label={`Hentet totalt (${b.antallUttak} uttak)`}
+          verdi={`${formatTall(b.totaltHentet)} ${enhet}`}
+          kind={kind}
+          dark={dark}
+        />
+        <EtterTegn tegn="−">
+          <Ledd
+            label={`Brukt: ${b.dagerSidenForsteUttak} dager × ${perDag}`}
+            verdi={`${formatTall(b.forbrukSaLangt)} ${enhet}`}
+            kind={kind}
+            dark={dark}
+          />
+        </EtterTegn>
+        <EtterTegn tegn="=">
+          <Ledd label="Beholdning nå" verdi={beholdning} kind={kind} dark={dark} fremhev />
+        </EtterTegn>
+      </UtregningRad>
+
+      {tomt ? (
+        <UtregningRad tittel="Dager igjen">
+          <Typography variant="body2" color="text.secondary">
+            Beholdningen er brukt opp{b.dekketTil ? `, regnet til ${formatDato(b.dekketTil)}` : ""}.
+          </Typography>
+        </UtregningRad>
+      ) : (
+        <UtregningRad tittel="Dager igjen">
+          <Ledd label="Beholdning nå" verdi={beholdning} kind={kind} dark={dark} />
+          <EtterTegn tegn="÷">
+            <Ledd label="Forbruk per dag" verdi={perDag} kind={kind} dark={dark} />
+          </EtterTegn>
+          <EtterTegn tegn="=">
+            <Ledd label="Dager igjen" verdi={`${heleDager(b.dagerIgjen as number)} dager`} kind={kind} dark={dark} fremhev />
+          </EtterTegn>
+        </UtregningRad>
+      )}
+
+      <Typography variant="caption" color="text.secondary">
+        Regnet fra første uttak {formatDato(b.forsteUttak)} til referansedato {formatDato(referansedato)}.
+        {b.ikkeMed.annullerte > 0
+          ? ` ${b.ikkeMed.annullerte === 1 ? "1 annullert uttak teller" : `${b.ikkeMed.annullerte} annullerte uttak teller`} ikke med.`
+          : ""}
+      </Typography>
+    </Box>
+  );
+}
 
 // Uttak i gruppa som ikke er med i beregningen (etter referansedatoen, eller uten dato/mengde).
 const ikkeMedTekst = (b: VareBeregning): string => {
@@ -2473,14 +2621,7 @@ export default function LagerbeholdningPage() {
                         </Box>
                       </Box>
 
-                      {harBeholdning && (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                          <strong>Utregning:</strong> {utregningTekst(b)}
-                          {b.ikkeMed.annullerte > 0
-                            ? ` ${b.ikkeMed.annullerte === 1 ? "1 annullert uttak teller" : `${b.ikkeMed.annullerte} annullerte uttak teller`} ikke med.`
-                            : ""}
-                        </Typography>
-                      )}
+                      {harBeholdning && <Utregning b={b} kind={kind} dark={dark} referansedato={referansedato} />}
 
                       {harBeholdning && kind !== "gronn" && (
                         <Typography variant="caption" color="text.secondary">
