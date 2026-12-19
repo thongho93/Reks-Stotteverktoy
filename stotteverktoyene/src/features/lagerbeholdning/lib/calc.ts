@@ -34,6 +34,15 @@ export interface VareBeregning {
   members: VareMedlem[];
   merged: boolean;
   uttak: ParsedUttak[]; // gyldige uttak, sortert eldst → nyest
+  // Uttak i gruppa som ikke er med i beregningen, så kortet kan si fra om det.
+  ikkeMed: {
+    /** Ikke-annullerte uttak med dato etter referansedatoen. */
+    etterReferanse: ParsedUttak[];
+    /** Ikke-annullerte uttak som mangler dato eller mengde. */
+    utenData: number;
+    /** Annullerte uttak. */
+    annullerte: number;
+  };
   antallUttak: number;
   totaltHentet: number;
   forsteUttak: Date | null;
@@ -413,6 +422,13 @@ export const beregnVare = (
     .sort((a, b) => a.dato.getTime() - b.dato.getTime());
 
   const tellende = medData.filter((u) => !u.annullert);
+  const ikkeMed = {
+    etterReferanse: uttakList
+      .filter((u) => !u.annullert && u.dato != null && u.mengde != null && diffDays(referansedato, u.dato) < 0)
+      .sort((a, b) => a.dato!.getTime() - b.dato!.getTime()),
+    utenData: uttakList.filter((u) => !u.annullert && (u.dato == null || u.mengde == null)).length,
+    annullerte: uttakList.filter((u) => u.annullert).length,
+  };
 
   const totaltHentet = tellende.reduce((sum, u) => sum + u.mengde! * (u.omregningsfaktor ?? 1), 0);
   const forsteUttak = tellende.length ? tellende[0].dato! : null;
@@ -487,6 +503,7 @@ export const beregnVare = (
     members,
     merged,
     uttak: medData,
+    ikkeMed,
     antallUttak: tellende.length,
     totaltHentet,
     forsteUttak,

@@ -1,5 +1,27 @@
 [
   {
+    "id": "2026-12-19-3",
+    "date": "2026-12-19",
+    "summary": "Lagerbeholdning viser hvordan tallene regnes ut og sier fra om uttak som ikke er med.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Utregningen vises på kortet",
+        "text": "Under hvert legemiddel står regnestykket, for eksempel «200 STK hentet − 1 STK/dag × 84 dager = 116 STK», så du raskt kan kontrollere tallet."
+      },
+      {
+        "type": "forbedret",
+        "title": "Varsel om uttak som ikke er med",
+        "text": "Uttak med dato etter referansedatoen eller uten dato og mengde, og annullerte uttak, nevnes nå på selve kortet. Gruppen i uttakslisten åpner seg selv når noe ikke telles."
+      },
+      {
+        "type": "forbedret",
+        "title": "Mindre dobbel visning",
+        "text": "Hurtigoversikten vises først fra tre legemidler, siden kortene viser det samme ved færre. Uttakslisten til venstre er lukket som standard når det er flere legemidler."
+      }
+    ]
+  },
+  {
     "id": "2026-12-19-2",
     "date": "2026-12-19",
     "summary": "Lagerbeholdning husker uttakene og dosene dine når du går til Standardtekster og tilbake, og dosene er raskere å skrive.",

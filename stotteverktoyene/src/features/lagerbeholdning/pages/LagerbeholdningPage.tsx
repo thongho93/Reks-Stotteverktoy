@@ -48,6 +48,7 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import CallMergeIcon from "@mui/icons-material/CallMerge";
@@ -143,6 +144,33 @@ const lagEksempel = (): string => {
 const formatTall = (n: number): string => {
   const rounded = Math.round(n * 100) / 100;
   return String(rounded).replace(".", ",");
+};
+
+// Forklarer hvorfor tallene på kortet ble som de ble, så de kan kontrolleres på et blikk.
+const utregningTekst = (b: VareBeregning): string => {
+  if (b.beholdning == null || b.dagligForbruk == null || b.dagerSidenForsteUttak == null) return "";
+  const enhet = b.enhet || "enheter";
+  const forste = `${formatTall(b.totaltHentet)} ${enhet} hentet − ${formatTall(b.dagligForbruk)} ${enhet}/dag × ${b.dagerSidenForsteUttak} dager siden første uttak ${formatDato(b.forsteUttak)} = ${formatTall(b.beholdning)} ${enhet}.`;
+  if (b.beholdning <= 0 || b.dagerIgjen == null) return forste;
+  return `${forste} ${formatTall(b.beholdning)} ${enhet} ÷ ${formatTall(b.dagligForbruk)} ${enhet}/dag = ${heleDager(b.dagerIgjen)} dager igjen.`;
+};
+
+// Uttak i gruppa som ikke er med i beregningen (etter referansedatoen, eller uten dato/mengde).
+const ikkeMedTekst = (b: VareBeregning): string => {
+  const deler: string[] = [];
+  const etter = b.ikkeMed.etterReferanse;
+  if (etter.length > 0) {
+    const datoer = etter.slice(0, 3).map((u) => formatDato(u.dato)).join(", ");
+    deler.push(
+      `${etter.length === 1 ? "1 uttak" : `${etter.length} uttak`} etter referansedatoen (${datoer}${etter.length > 3 ? " …" : ""}) er ikke med i beregningen.`,
+    );
+  }
+  if (b.ikkeMed.utenData > 0) {
+    deler.push(
+      `${b.ikkeMed.utenData === 1 ? "1 uttak mangler" : `${b.ikkeMed.utenData} uttak mangler`} dato eller mengde og er ikke med.`,
+    );
+  }
+  return deler.join(" ");
 };
 
 // Styrker regnes internt om til mg. Små verdier vises i mikrog (0,075 mg → 75 mikrog).
@@ -941,6 +969,27 @@ export default function LagerbeholdningPage() {
   const harInput = input.trim().length > 0;
   const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
+  // Med få legemidler viser kortene det samme som Hurtigoversikten, så oversikten brukes fra tre.
+  const visOversikt = visning.length >= 3;
+  // Enter eller pil ned/opp i et dosefelt hopper til neste/forrige legemiddel, så du kan taste doser
+  // nedover uten mus. Legemidler uten dosefelt (varierende dose) hoppes over.
+  const hoppTilDose = (
+    e: { key: string; nativeEvent: { isComposing: boolean }; preventDefault(): void; currentTarget: HTMLElement },
+    key: string,
+  ) => {
+    const steg = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!steg || e.nativeEvent.isComposing) return;
+    const naa = visning.findIndex((v) => v.key === key);
+    for (let i = naa + steg; i >= 0 && i < visning.length; i += steg) {
+      const el = doseInputRefs.current[visning[i].key];
+      if (!el) continue;
+      e.preventDefault();
+      el.focus();
+      el.select();
+      return;
+    }
+    if (e.key === "Enter") e.currentTarget.blur();
+  };
   const panelLukket = smal && harResultat && sammenfoldet;
   useEffect(() => {
     if (!harResultat) {
@@ -1483,7 +1532,8 @@ export default function LagerbeholdningPage() {
                   )}
                 </Box>
 
-                {/* Hurtigoversikt: alle legemidler på én linje */}
+                {/* Hurtigoversikt: alle legemidler på én linje (fra tre legemidler) */}
+                {visOversikt && (
                 <Paper variant="outlined" sx={{ borderRadius: "10px", overflow: "hidden", containerType: "inline-size" }}>
                   <Box
                     sx={{
@@ -1608,22 +1658,7 @@ export default function LagerbeholdningPage() {
                                       inputRef={(el: HTMLInputElement | null) => {
                                         doseInputRefs.current[b.key] = el;
                                       }}
-                                      // Enter eller pil ned/opp hopper til dosefeltet i neste/forrige rad, så du kan taste
-                                      // doser nedover uten mus. Rader med varierende dose hoppes over.
-                                      onKeyDown={(e) => {
-                                        const steg = e.key === "Enter" || e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-                                        if (!steg || e.nativeEvent.isComposing) return;
-                                        const naa = visning.findIndex((v) => v.key === b.key);
-                                        for (let i = naa + steg; i >= 0 && i < visning.length; i += steg) {
-                                          const el = doseInputRefs.current[visning[i].key];
-                                          if (!el) continue;
-                                          e.preventDefault();
-                                          el.focus();
-                                          el.select();
-                                          return;
-                                        }
-                                        if (e.key === "Enter") e.currentTarget.blur();
-                                      }}
+                                      onKeyDown={(e) => hoppTilDose(e, b.key)}
                                       error={doseUgyldig(doseByVare[b.key])}
                                       title={
                                         doseUgyldig(doseByVare[b.key])
@@ -1701,6 +1736,7 @@ export default function LagerbeholdningPage() {
                     </Table>
                   </TableContainer>
                 </Paper>
+                )}
 
                 {visning.map((b) => {
                   const key = b.key;
@@ -2045,6 +2081,25 @@ export default function LagerbeholdningPage() {
                         </Box>
                       )}
 
+                      {(b.ikkeMed.etterReferanse.length > 0 || b.ikkeMed.utenData > 0) && (
+                        <Box
+                          role="status"
+                          sx={{
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 1,
+                            borderRadius: "8px",
+                            px: 1.75,
+                            py: 1,
+                            border: `1px solid ${alpha("#F5A623", 0.55)}`,
+                            backgroundColor: alpha("#F5A623", dark ? 0.12 : 0.1),
+                          }}
+                        >
+                          <WarningAmberIcon sx={{ fontSize: 18, mt: "1px", color: "#F5A623" }} />
+                          <Typography variant="body2">{ikkeMedTekst(b)}</Typography>
+                        </Box>
+                      )}
+
                       {harBeholdning && <Tidslinje b={b} kind={kind} dark={dark} />}
 
                       <Box
@@ -2144,6 +2199,12 @@ export default function LagerbeholdningPage() {
                             setDoseByVare((prev) => ({ ...prev, [key]: e.target.value }))
                           }
                           size="small"
+                          inputRef={(el: HTMLInputElement | null) => {
+                            if (!visOversikt) doseInputRefs.current[key] = el;
+                          }}
+                          onKeyDown={(e) => {
+                            if (!visOversikt) hoppTilDose(e, key);
+                          }}
                           error={doseUgyldig(doseByVare[key])}
                           helperText={
                             doseUgyldig(doseByVare[key]) ? "Skriv et tall, f.eks. 1, 0,5, 1/2, ½, 1x3 eller 1-0-1" : undefined
@@ -2411,6 +2472,15 @@ export default function LagerbeholdningPage() {
                           )}
                         </Box>
                       </Box>
+
+                      {harBeholdning && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                          <strong>Utregning:</strong> {utregningTekst(b)}
+                          {b.ikkeMed.annullerte > 0
+                            ? ` ${b.ikkeMed.annullerte === 1 ? "1 annullert uttak teller" : `${b.ikkeMed.annullerte} annullerte uttak teller`} ikke med.`
+                            : ""}
+                        </Typography>
+                      )}
 
                       {harBeholdning && kind !== "gronn" && (
                         <Typography variant="caption" color="text.secondary">
