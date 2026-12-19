@@ -7,7 +7,7 @@
       {
         "type": "nytt",
         "title": "Utregningen vises på kortet",
-        "text": "Under hvert legemiddel vises regnestykket i to steg: hentet − brukt = beholdning, og beholdning ÷ forbruk per dag = dager igjen. Hvert ledd har en forklaring, så du raskt kan kontrollere tallet."
+        "text": "Trykk «Vis utregning» under et legemiddel for å se regnestykket i to steg: hentet − brukt = beholdning, og beholdning ÷ forbruk per dag = dager igjen. Hvert ledd har en forklaring, så du raskt kan kontrollere tallet."
       },
       {
         "type": "forbedret",

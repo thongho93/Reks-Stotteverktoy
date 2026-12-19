@@ -680,6 +680,8 @@ export default function LagerbeholdningPage() {
   const [sammenslaing, setSammenslaing] = useState<Record<string, string>>(() => recordAv<string>(okt?.sammenslaing));
   const [showHelp, setShowHelp] = useState(false);
   const [openHistorikk, setOpenHistorikk] = useState<Record<string, boolean>>({});
+  // Utregningen er skjult til brukeren ber om å se den, så kortene ikke blir lange.
+  const [openUtregning, setOpenUtregning] = useState<Record<string, boolean>>({});
   const [sortering, setSortering] = useState<"navn" | "hastegrad">("navn");
   // Meny for «Svar til kunde» i hurtigoversikten og «Flere valg» på kortene.
   const [svarMeny, setSvarMeny] = useState<{ anchor: HTMLElement; b: VareBeregning } | null>(null);
@@ -962,6 +964,7 @@ export default function LagerbeholdningPage() {
     setStyrkeByVare({});
     setSammenslaing({});
     setOpenHistorikk({});
+    setOpenUtregning({});
     setFjernede(new Set());
     setRedigerTekst(false);
     setAngre(null);
@@ -2621,7 +2624,6 @@ export default function LagerbeholdningPage() {
                         </Box>
                       </Box>
 
-                      {harBeholdning && <Utregning b={b} kind={kind} dark={dark} referansedato={referansedato} />}
 
                       {harBeholdning && kind !== "gronn" && (
                         <Typography variant="caption" color="text.secondary">
@@ -2630,17 +2632,39 @@ export default function LagerbeholdningPage() {
                       )}
 
                   <Box sx={{ mt: 1 }}>
-                    <Button
-                      variant="text"
-                      size="small"
-                      onClick={() =>
-                        setOpenHistorikk((prev) => ({ ...prev, [key]: !prev[key] }))
-                      }
-                      endIcon={openHistorikk[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-                      sx={{ textTransform: "none" }}
-                    >
-                      {openHistorikk[key] ? "Skjul historikk" : "Vis historikk"}
-                    </Button>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1 }}>
+                      {harBeholdning && (
+                        <Button
+                          variant="text"
+                          size="small"
+                          aria-expanded={Boolean(openUtregning[key])}
+                          onClick={() => setOpenUtregning((prev) => ({ ...prev, [key]: !prev[key] }))}
+                          endIcon={openUtregning[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                          sx={{ textTransform: "none" }}
+                        >
+                          {openUtregning[key] ? "Skjul utregning" : "Vis utregning"}
+                        </Button>
+                      )}
+                      <Button
+                        variant="text"
+                        size="small"
+                        aria-expanded={Boolean(openHistorikk[key])}
+                        onClick={() =>
+                          setOpenHistorikk((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                        endIcon={openHistorikk[key] ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                        sx={{ textTransform: "none" }}
+                      >
+                        {openHistorikk[key] ? "Skjul historikk" : "Vis historikk"}
+                      </Button>
+                    </Box>
+                    {harBeholdning && (
+                      <Collapse in={Boolean(openUtregning[key])} timeout="auto" unmountOnExit>
+                        <Box sx={{ mt: 1, mb: 0.5 }}>
+                          <Utregning b={b} kind={kind} dark={dark} referansedato={referansedato} />
+                        </Box>
+                      </Collapse>
+                    )}
                     <Collapse in={openHistorikk[key]} timeout="auto" unmountOnExit>
                       <TableContainer sx={{ mt: 1 }}>
                         <Table size="small">
