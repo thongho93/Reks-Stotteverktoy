@@ -35,6 +35,8 @@ export interface OpioidDefinition {
   isShortActing?: boolean;
   // {enhet} byttes ut med enheten i dosefeltet (tbl, kps, dose osv.) når teksten vises.
   helpText?: string;
+  // Når satt, vises hjelpeteksten bare for disse formuleringene (f.eks. «dråper»).
+  helpTextForms?: string[];
 }
 
 export const OPIOIDS: OpioidDefinition[] = [
@@ -159,6 +161,7 @@ export const OPIOIDS: OpioidDefinition[] = [
     omeqFactor: 1,
     helpText:
       "Oramorph: 1 dråpe = 1,25 mg morfin (1 ml = 16 dråper). Dropizol: 1 dråpe = 0,5 mg morfin (1 ml = 20 dråper).",
+    helpTextForms: ["dråper"],
   },
   {
     id: "morfin-parenteral",

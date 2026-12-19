@@ -48,8 +48,8 @@ import {
   parseMedicationInput,
   type ProductIndexItem,
 } from "../lib/parseMedicationInput";
-import { calculateOMEQ } from "../lib/calc";
-import { isDropForm, isParenteralForm, parseDoseInput } from "../lib/doseUnit";
+import { radStatus } from "../lib/rowStatus";
+import { hentOkt, lagreOkt, tomOkt } from "../lib/okt";
 import { OPIOIDS } from "../data/opioids";
 import { formToRoute } from "../data/atcProducts";
 
@@ -161,9 +161,18 @@ const extractVedtakNumber = (text: string): string => {
 export default function OMEQPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [rows, setRows] = useState<Row[]>([makeRow()]);
-  const [vedtakOmeq, setVedtakOmeq] = useState<string>("");
-  const [debouncedVedtakOmeq, setDebouncedVedtakOmeq] = useState<string>("");
+  // Preparater, doser og vedtak huskes i denne fanen i opptil 30 minutter (se lib/okt.ts).
+  const [okt] = useState(() => hentOkt());
+  const [rows, setRows] = useState<Row[]>(() =>
+    okt ? okt.rows.map((r) => ({ ...makeRow(), ...r })) : [makeRow()],
+  );
+  const [vedtakOmeq, setVedtakOmeq] = useState<string>(() => okt?.vedtakOmeq ?? "");
+  const [debouncedVedtakOmeq, setDebouncedVedtakOmeq] = useState<string>(() =>
+    normalizeVedtakText(okt?.vedtakOmeq ?? ""),
+  );
+  // Avhakingen for fastlege huskes ikke: den utløser automatisk kopiering til utklippstavlen.
+  const [angreSynlig, setAngreSynlig] = useState(false);
+  const angreRef = useRef<{ rows: Row[]; vedtakOmeq: string } | null>(null);
   const [copyToastMessage, setCopyToastMessage] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [showInfoTable, setShowInfoTable] = useState(false);
@@ -205,6 +214,11 @@ export default function OMEQPage() {
     },
     [productIndex],
   );
+
+  // Enter i døgndose på siste preparat legger til en ny rad og flytter markøren dit.
+  const addRowAfterDose = (rowId: string) => {
+    if (rows[rows.length - 1]?.id === rowId) addRow();
+  };
 
   const addRow = () => {
     const newRow = makeRow();
@@ -262,7 +276,22 @@ export default function OMEQPage() {
     ]);
   }, [location.state]);
 
+  // Siste tilstand, så Nullstill kan lagre en kopi til «Angre» uten å bytte funksjon for hver tast.
+  const tilstandRef = useRef({ rows, vedtakOmeq });
+  useEffect(() => {
+    tilstandRef.current = { rows, vedtakOmeq };
+  }, [rows, vedtakOmeq]);
+
   const resetAll = useCallback(() => {
+    const forrige = tilstandRef.current;
+    const harInnhold =
+      forrige.rows.some((r) => r.medicationText.trim() || r.doseText.trim()) ||
+      forrige.vedtakOmeq.trim() !== "";
+    if (harInnhold) {
+      angreRef.current = forrige;
+      setAngreSynlig(true);
+    }
+
     // Reset to initial state without reloading the whole app
     const firstRow = makeRow();
     setRows([firstRow]);
@@ -275,7 +304,34 @@ export default function OMEQPage() {
     setErFastlege(false);
     lastCopiedVedtakSummaryRef.current = null;
     loggedProductsRef.current = new Set();
+    tomOkt();
   }, []);
+
+  const angreNullstill = useCallback(() => {
+    const forrige = angreRef.current;
+    angreRef.current = null;
+    setAngreSynlig(false);
+    if (!forrige) return;
+    setRows(forrige.rows);
+    setVedtakOmeq(forrige.vedtakOmeq);
+    setDebouncedVedtakOmeq(normalizeVedtakText(forrige.vedtakOmeq));
+    setErFastlege(false);
+    lastCopiedVedtakSummaryRef.current = null;
+  }, []);
+
+  // Husk det som er fylt inn mens fanen er åpen.
+  useEffect(() => {
+    lagreOkt({
+      rows: rows.map(({ medicationText, doseText, confirmedHighDose, doseExpression }) => ({
+        medicationText,
+        doseText,
+        confirmedHighDose,
+        doseExpression,
+      })),
+      vedtakOmeq,
+      erFastlege: false,
+    });
+  }, [rows, vedtakOmeq]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -295,44 +351,40 @@ export default function OMEQPage() {
   }, [resetAll]);
 
 
+  // Hver rad får en status: med i summen, ikke med (med årsak), eller tom.
+  const statuser = useMemo(
+    () => rows.map((row) => ({ row, status: radStatus(row, productIndex) })),
+    [rows, productIndex],
+  );
+
   // Always compute a number (0 when nothing is valid), so we can show Total OMEQ even with 1 row
   const totalOmeq = useMemo(() => {
-    const sum = rows.reduce((acc, r) => {
-      const parsed = parseMedicationInput(r.medicationText, productIndex);
-
-      const isPatch = parsed.product?.form?.toLowerCase() === "depotplaster";
-
-      if (!isPatch) {
-        // Tall («8») eller produkt («2x4» = 8)
-        const dailyDose = parseDoseInput(r.doseText);
-        if (dailyDose == null) return acc;
-
-        // Block if over-limit and user has not explicitly confirmed the high value.
-        // Gjelder ikke injeksjon/infusjon, der dosen er legens dosering i µg/mg.
-        if (dailyDose > 20 && !r.confirmedHighDose && !isParenteralForm(parsed.product?.form) && !isDropForm(parsed.product?.form)) {
-          return acc;
-        }
-
-        const result = calculateOMEQ({
-          product: parsed.product ?? null,
-          dailyDose,
-          strength: parsed.strength ?? null,
-        });
-
-        return acc + (typeof result.omeq === "number" ? result.omeq : 0);
-      }
-
-      const result = calculateOMEQ({
-        product: parsed.product ?? null,
-        dailyDose: null,
-        strength: parsed.strength ?? null,
-      });
-
-      return acc + (typeof result.omeq === "number" ? result.omeq : 0);
-    }, 0);
-
+    const sum = statuser.reduce((acc, { status }) => (status.kind === "med" ? acc + status.omeq : acc), 0);
     return Math.round((sum + Number.EPSILON) * 100) / 100;
-  }, [rows, productIndex]);
+  }, [statuser]);
+
+  // Rader som er fylt ut, men ikke regnes med i summen (mangler dose eller styrke, ikke støttet osv.).
+  const antallRader = statuser.filter(({ status }) => status.kind !== "tom").length;
+  const antallMed = statuser.filter(({ status }) => status.kind === "med").length;
+  const harUtenfor = antallRader > antallMed;
+
+  // Listen vises med litt forsinkelse, så den ikke blinker mens du skriver. Gating under bruker
+  // den umiddelbare verdien (harUtenfor).
+  const [utenforListe, setUtenforListe] = useState<{ navn: string; arsak: string }[]>([]);
+  useEffect(() => {
+    const id = setTimeout(
+      () =>
+        setUtenforListe(
+          statuser.flatMap(({ row, status }) =>
+            status.kind === "utenfor"
+              ? [{ navn: stripProductNumberSuffix(row.medicationText.trim()), arsak: status.arsak }]
+              : [],
+          ),
+        ),
+      harUtenfor ? 600 : 0,
+    );
+    return () => clearTimeout(id);
+  }, [statuser, harUtenfor]);
 
   const selectedPreparats = useMemo(
     () => rows.map((row) => stripProductNumberSuffix(row.medicationText.trim())).filter(Boolean),
@@ -405,7 +457,7 @@ export default function OMEQPage() {
 
   // Kan kopieres (automatisk og manuelt) når alt er utfylt: Total OMEQ > 0,
   // vedtaket dekker, og fastlege-boksen er avhaket.
-  const canCopyVedtakSummary = totalOmeq > 0 && vedtakCovers && erFastlege;
+  const canCopyVedtakSummary = totalOmeq > 0 && vedtakCovers && !harUtenfor && erFastlege;
 
   useEffect(() => {
     // Auto-kopier kun når alt er utfylt. Uten avhaking skjer ingen auto-kopi.
@@ -540,6 +592,8 @@ export default function OMEQPage() {
     [baseTheme],
   );
 
+  // Varselet vises med litt forsinkelse (se utenforListe), så det ikke blinker mens du skriver.
+  const varsleUtenfor = harUtenfor && utenforListe.length > 0;
   const showStatus = hasVedtak && totalOmeq > 0;
   const marginText = hasVedtak
     ? String(Math.round((Math.abs(vedtakNum - totalOmeq) + Number.EPSILON) * 100) / 100).replace(".", ",")
@@ -671,7 +725,7 @@ export default function OMEQPage() {
                 <FiberManualRecordIcon sx={{ fontSize: 8 }} />
               </ListItemIcon>
               <ListItemText
-                primary="Legg inn total døgndose – beregnet OMEQ vises til høyre"
+                primary="Legg inn total døgndose – beregnet OMEQ vises til høyre. Du kan skrive 8, 2x4, 1-0-1, 1+1 eller 1/2"
                 primaryTypographyProps={{ variant: "body2", color: "text.secondary" }}
               />
             </ListItem>
@@ -737,7 +791,15 @@ export default function OMEQPage() {
       </Collapse>
 
       {/* Hovedflate: preparater til venstre, sum og vedtak til høyre */}
-      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 3 }}>
+      <Box
+        sx={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "flex-start",
+          gap: 3,
+          containerType: "inline-size",
+        }}
+      >
         <Box sx={{ flex: "999 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2.5 }}>
           {rows.map((r, idx) => (
             <OMEQRow
@@ -745,6 +807,7 @@ export default function OMEQPage() {
               value={r}
               onChange={(next) => setRowById(r.id, next)}
               onRemove={() => removeRow(r.id)}
+              onDoseEnter={() => addRowAfterDose(r.id)}
               autoFocusMedicationInput={idx === 0 || r.id === focusRowId}
               autoPasteNumericClipboard={autoPasteNumericClipboard}
             />
@@ -774,6 +837,8 @@ export default function OMEQPage() {
           sx={{
             flex: "1 1 320px",
             minWidth: 0,
+            // Summen blir stående synlig når listen med preparater er lang (bare når panelene står side om side).
+            "@container (min-width: 864px)": { position: "sticky", top: 16 },
             p: 2.5,
             borderRadius: "14px",
             display: "flex",
@@ -805,8 +870,14 @@ export default function OMEQPage() {
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
                   Total OMEQ
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Beregnet fra preparatene
+                <Typography
+                  variant="caption"
+                  color={varsleUtenfor ? "warning.main" : "text.secondary"}
+                  sx={varsleUtenfor ? { fontWeight: 600 } : undefined}
+                >
+                  {varsleUtenfor
+                    ? `${antallMed} av ${antallRader} preparater er med`
+                    : "Beregnet fra preparatene"}
                 </Typography>
               </Box>
               <Box sx={{ display: "flex", alignItems: "flex-end", gap: 0.75 }}>
@@ -899,6 +970,19 @@ export default function OMEQPage() {
             </Tooltip>
           </Box>
 
+          {varsleUtenfor && (
+            <Alert severity="warning" sx={{ alignItems: "flex-start" }}>
+              <AlertTitle sx={{ mb: 0.5 }}>Ikke med i summen</AlertTitle>
+              <Box component="ul" sx={{ m: 0, pl: 2.25 }}>
+                {utenforListe.map((u, i) => (
+                  <li key={`${u.navn}-${i}`}>
+                    {u.navn || "Preparat"}: {u.arsak}
+                  </li>
+                ))}
+              </Box>
+            </Alert>
+          )}
+
           {hasVedtak && !showStatus && (
             <Typography variant="body2" color="text.secondary">
               Legg inn preparat og antall per døgn.
@@ -907,7 +991,14 @@ export default function OMEQPage() {
 
           {/* Status: kun én av tre vises */}
 
-          {showStatus && vedtakCovers && (
+          {showStatus && vedtakCovers && harUtenfor && (
+            <Alert severity="warning">
+              <AlertTitle sx={{ mb: 0 }}>Kan ikke bekrefte at vedtaket dekker</AlertTitle>
+              Summen er ufullstendig. Rett opp preparatene som ikke er med, så vises resultatet her.
+            </Alert>
+          )}
+
+          {showStatus && vedtakCovers && !harUtenfor && (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1.75 }}>
               {vedtakWithinTolerance ? (
                 <Alert severity="warning">
@@ -984,6 +1075,22 @@ export default function OMEQPage() {
           )}
         </Paper>
       </Box>
+
+      <Snackbar
+        open={angreSynlig}
+        onClose={(_, reason) => {
+          if (reason === "clickaway") return;
+          setAngreSynlig(false);
+        }}
+        autoHideDuration={8000}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        message="Nullstilt"
+        action={
+          <Button color="primary" size="small" onClick={angreNullstill} sx={{ textTransform: "none", fontWeight: 600 }}>
+            Angre
+          </Button>
+        }
+      />
 
       <Snackbar
         open={Boolean(copyToastMessage)}
