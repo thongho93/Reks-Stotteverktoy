@@ -4,15 +4,28 @@
 
 import { createContext, useContext } from "react";
 
-/** Åpner `path` (med valgfri data) i det andre vinduet. Returnerer false når delt visning ikke er på. */
-export type OpenBeside = (path: string, state?: unknown) => boolean;
+/**
+ * Åpner `path` (med valgfri data) i det andre vinduet. Returnerer false når siden ikke kunne åpnes der.
+ * Er delt visning av, skjer det bare med `openIfClosed`, og da slås delt visning på først.
+ */
+export type OpenBeside = (path: string, state?: unknown, options?: { openIfClosed?: boolean }) => boolean;
 
-const SplitBridgeContext = createContext<OpenBeside>(() => false);
+type SplitBridge = {
+  openBeside: OpenBeside;
+  /** Kan `openBeside` med `openIfClosed` åpne en side i det andre vinduet akkurat nå? */
+  canOpenBeside: boolean;
+};
+
+const SplitBridgeContext = createContext<SplitBridge>({ openBeside: () => false, canOpenBeside: false });
 
 export const SplitBridgeProvider = SplitBridgeContext.Provider;
 
 export function useOpenBeside(): OpenBeside {
-  return useContext(SplitBridgeContext);
+  return useContext(SplitBridgeContext).openBeside;
+}
+
+export function useCanOpenBeside(): boolean {
+  return useContext(SplitBridgeContext).canOpenBeside;
 }
 
 /** Navn på sidene, brukt i topplinjen til hvert vindu. */
