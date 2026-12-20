@@ -14,6 +14,7 @@ import {
   SPLIT_FRAME_NAME,
   SPLIT_OPEN_MAIN_MESSAGE,
   SPLIT_PATH_MESSAGE,
+  SPLIT_READY_MESSAGE,
   SPLIT_SWITCH_MESSAGE,
 } from "./useSplitView";
 
@@ -220,6 +221,7 @@ export function SplitPane({
   onFocusPane,
   onSwitchPane,
   onOpenInMain,
+  onReady,
   onLoad,
 }: {
   frameRef: React.RefObject<HTMLIFrameElement | null>;
@@ -231,6 +233,8 @@ export function SplitPane({
   onSwitchPane: () => void;
   /** Siden i panelet vil åpne en side i hovedvinduet. */
   onOpenInMain: (path: string, state?: unknown) => void;
+  /** Panelet er klart til å ta imot meldinger. */
+  onReady?: () => void;
   onLoad?: () => void;
 }) {
   React.useEffect(() => {
@@ -246,11 +250,13 @@ export function SplitPane({
         onSwitchPane();
       } else if (data.type === SPLIT_OPEN_MAIN_MESSAGE) {
         if (typeof data.path === "string" && data.path.startsWith("/")) onOpenInMain(data.path, data.state);
+      } else if (data.type === SPLIT_READY_MESSAGE) {
+        onReady?.();
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameRef, onPathChange, onFocusPane, onSwitchPane, onOpenInMain]);
+  }, [frameRef, onPathChange, onFocusPane, onSwitchPane, onOpenInMain, onReady]);
 
   return (
     <Box

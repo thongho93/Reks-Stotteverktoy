@@ -25,6 +25,10 @@ import KeyboardReturnRoundedIcon from "@mui/icons-material/KeyboardReturnRounded
 import LightbulbOutlinedIcon from "@mui/icons-material/LightbulbOutlined";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import WarehouseRoundedIcon from "@mui/icons-material/WarehouseRounded";
+import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
+import NewReleasesRoundedIcon from "@mui/icons-material/NewReleasesRounded";
+import QueryStatsRoundedIcon from "@mui/icons-material/QueryStatsRounded";
 import { useGuardedNavigate } from "../../shared/hooks/useNavigationGuard";
 import { useAuthUser } from "../../app/auth/useAuthUser";
 import { readCachedOrFetchStandardTekster } from "../standardtekster/hooks/useStandardTekster";
@@ -46,11 +50,21 @@ import {
   type MatchResult,
 } from "../fest/mappers/interactionsToIndex";
 import { isAvoidRelevance, relevanceKind, RelevanceIcon } from "../interaksjoner/utils/relevance";
-import { collection, getDocs, orderBy, query as fsQuery } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import { db } from "../../firebase/firebase";
 import { richHtmlToPlainText } from "../../shared/lib/richText";
 import { buildProductIndex, parseMedicationInput } from "../omeq/lib/parseMedicationInput";
 import { ATC_PRODUCTS } from "../omeq/data/atcProducts";
+import { useCanOpenBeside, useOpenBeside } from "../../app/splitBridge";
+import {
+  loadFagligDocTabs,
+  normalize,
+  peekFagligDocTabs,
+  readRecentIds,
+  rememberRecentId,
+  scoreEntry,
+  type FagligDocTab,
+} from "./searchIndex";
 
 // ─── Page definitions ───────────────────────────────────────────────────────
 
@@ -100,10 +114,10 @@ const PAGE_COMMANDS: Record<string, PageCommand> = {
   "/standardtekster": {
     placeholder: "Søk etter standardtekst...",
     example: "hyppig   eller   morfin avhengig",
-    parsePreview(_query) {
+    parsePreview() {
       return null;
     },
-    buildState(_query) {
+    buildState() {
       return {};
     },
     multiStep: true,
@@ -142,7 +156,16 @@ type SearchEntry = {
   state?: Record<string, unknown>;
   scopeMode?: "default" | "fagligTabs";
   admin?: boolean;
+  /** Bare for admin og eier (rekspert holder ikke). */
+  adminOnly?: boolean;
   ownerOnly?: boolean;
+  /** Kort forklaring under tittelen. */
+  description?: string;
+  /** «page» er en hel side (kan åpnes som kommando). «tab» og «template» er treff inni en side. */
+  kind?: "page" | "tab" | "template";
+  /** Overskrift i resultatlisten. */
+  group?: string;
+  emoji?: string;
 };
 
 const ALL_ENTRIES: SearchEntry[] = [
@@ -153,6 +176,16 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: CalculateIcon,
     color: "#29A1FF",
     keywords: ["omeq", "opioid", "beregning", "kalkulator", "dose"],
+    description: "Beregn OMEQ fra preparat og døgndose",
+  },
+  {
+    id: "lagerbeholdning",
+    label: "Lagerbeholdning",
+    path: "/lagerbeholdning",
+    Icon: WarehouseRoundedIcon,
+    color: "#0E9F8E",
+    keywords: ["lager", "beholdning", "uttak", "dose", "bruk", "rekker", "antall"],
+    description: "Regn ut hvor lenge lageret rekker",
   },
   {
     id: "standardtekster",
@@ -161,6 +194,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: DescriptionIcon,
     color: "#4BC76A",
     keywords: ["tekst", "standard", "preparat", "mal", "template"],
+    description: "Ferdige svartekster til kunder",
   },
   {
     id: "interaksjoner",
@@ -169,6 +203,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: CompareArrowsIcon,
     color: "#FF5E5B",
     keywords: ["interaksjon", "legemiddel", "søk", "kollisjoner"],
+    description: "Sjekk interaksjoner mellom legemidler",
   },
   {
     id: "produkt-og-rad",
@@ -177,6 +212,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: TipsAndUpdatesRoundedIcon,
     color: "#C93586",
     keywords: ["produkt", "ernæring", "råd", "legemiddelråd", "virkestoff", "nutrition", "fresubin"],
+    description: "Produktinfo, legemiddelråd og faglig innhold",
   },
   {
     id: "faglig-innhold",
@@ -185,6 +221,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: LightbulbOutlinedIcon,
     color: "#8E44AD",
     keywords: ["faglig", "innhold", "dokument", "notat", "kunnskap"],
+    description: "Dokumenter og faner i Produkt og råd",
     state: { activeTab: 1 },
     scopeMode: "fagligTabs",
   },
@@ -195,6 +232,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: FeedbackRoundedIcon,
     color: "#B648E8",
     keywords: ["notat", "huskeliste", "sjekkliste", "rutine"],
+    description: "Dine egne notater og huskelister",
   },
   {
     id: "innspill",
@@ -203,6 +241,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: FeedbackRoundedIcon,
     color: "#B648E8",
     keywords: ["innspill", "feedback", "tilbakemelding", "bug", "feil", "ønske", "funksjon"],
+    description: "Send ønsker og feilmeldinger",
   },
   {
     id: "feedbacks",
@@ -211,6 +250,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: FeedbackRoundedIcon,
     color: "#B648E8",
     keywords: ["feedback", "innspill", "oversikt", "eier"],
+    description: "Alle innspill fra brukerne",
     ownerOnly: true,
   },
   {
@@ -220,6 +260,7 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: ChecklistRoundedIcon,
     color: "#FFA726",
     keywords: ["innkjøp", "anbrudd", "skjema", "bestilling"],
+    description: "Skjema for innkjøp og anbrudd",
   },
   {
     id: "statistikk",
@@ -228,7 +269,36 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: BarChartRoundedIcon,
     color: "#6B7280",
     keywords: ["statistikk", "data", "bruk", "analyse"],
+    description: "Bruk av verktøyene",
     ownerOnly: true,
+  },
+  {
+    id: "profil",
+    label: "Profil",
+    path: "/profil",
+    Icon: PersonRoundedIcon,
+    color: "#6B7280",
+    keywords: ["profil", "bruker", "konto", "innstillinger", "navn", "tema"],
+    description: "Din bruker og innstillinger",
+  },
+  {
+    id: "hva-er-nytt",
+    label: "Hva er nytt",
+    path: "/hva-er-nytt",
+    Icon: NewReleasesRoundedIcon,
+    color: "#F59E0B",
+    keywords: ["nytt", "oppdateringer", "endringer", "versjon", "nyheter", "release"],
+    description: "Siste endringer i verktøyene",
+  },
+  {
+    id: "tekststatistikk",
+    label: "Tekststatistikk",
+    path: "/rekspert/tekststatistikk",
+    Icon: QueryStatsRoundedIcon,
+    color: "#00A3D7",
+    keywords: ["statistikk", "standardtekster", "bruk", "kopiert", "tekster"],
+    description: "Hvilke standardtekster som brukes mest",
+    adminOnly: true,
   },
   {
     id: "rekspert",
@@ -237,9 +307,12 @@ const ALL_ENTRIES: SearchEntry[] = [
     Icon: ConstructionIcon,
     color: "#00A3D7",
     keywords: ["admin", "rekspert", "verktøy", "administrasjon"],
+    description: "Verktøy for rekspertene",
     admin: true,
   },
 ];
+
+for (const entry of ALL_ENTRIES) entry.group = "Sider";
 
 type FagligTabOption = {
   id: string;
@@ -377,23 +450,6 @@ function buildTilbakemeldingSnippet(content: string): string {
   return content.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
-function normalize(s: string) {
-  return s
-    .toLowerCase()
-    .replace(/æ/g, "a")
-    .replace(/ø/g, "o")
-    .replace(/å/g, "a")
-    .replace(/[\s-_]/g, "");
-}
-
-function matchesQuery(entry: SearchEntry, query: string): boolean {
-  if (!query.trim()) return true;
-  const q = normalize(query);
-  if (normalize(entry.label).includes(q)) return true;
-  if (entry.path.replace(/[/-]/g, "").includes(q)) return true;
-  return (entry.keywords ?? []).some((k) => normalize(k).includes(q));
-}
-
 // ─── Component ───────────────────────────────────────────────────────────────
 
 type Props = {
@@ -408,12 +464,20 @@ export function GlobalSearch({ open, onClose }: Props) {
   const [commandQuery, setCommandQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const activeItemRef = useRef<HTMLDivElement>(null);
-  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingClickEntryRef = useRef<SearchEntry | null>(null);
   const navigate = useGuardedNavigate();
-  const { user, isOwner, isRekspert, role } = useAuthUser() as any;
+  const openBeside = useOpenBeside();
+  const canOpenBeside = useCanOpenBeside();
+  const { user, isOwner, isAdmin, isRekspert, role } = useAuthUser();
   const hasRekspertAccess = Boolean(isRekspert) || role === "rekspert" || Boolean(isOwner);
+  const hasAdminAccess = Boolean(isAdmin) || Boolean(isOwner);
   const hasOwnerAccess = Boolean(isOwner) || role === "owner";
+
+  // ── Treff på tvers (sider, faner og standardtekster) ───────────────────────
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [docTabs, setDocTabs] = useState<FagligDocTab[]>(() => peekFagligDocTabs() ?? []);
+  const [searchTemplates, setSearchTemplates] = useState<StandardTekst[]>([]);
+  const [searchFavoriteIds, setSearchFavoriteIds] = useState<string[]>([]);
+  const searchDataRequestedRef = useRef(false);
 
   // ── Standardtekster multi-step state ────────────────────────────────────────
   const [stdTemplates, setStdTemplates] = useState<StandardTekst[]>([]);
@@ -448,13 +512,94 @@ export function GlobalSearch({ open, onClose }: Props) {
   const [tilbakemeldingDropdownIndex, setTilbakemeldingDropdownIndex] = useState(0);
   const omeqProductIndex = useMemo(() => buildProductIndex(), []);
 
-  const entries = ALL_ENTRIES.filter(
-    (e) =>
-      (!e.admin || hasRekspertAccess) &&
-      (!e.ownerOnly || hasOwnerAccess) &&
-      matchesQuery(e, query)
-  );
+  const entries = useMemo<SearchEntry[]>(() => {
+    const q = query.trim();
+    const pages = ALL_ENTRIES.filter(
+      (e) =>
+        (!e.admin || hasRekspertAccess) &&
+        (!e.adminOnly || hasAdminAccess) &&
+        (!e.ownerOnly || hasOwnerAccess)
+    );
 
+    // Tomt søkefelt: sist brukte sider øverst, så resten i vanlig rekkefølge.
+    if (!q) {
+      const recent = recentIds
+        .map((id) => pages.find((p) => p.id === id))
+        .filter((p): p is SearchEntry => Boolean(p));
+      if (recent.length === 0) return pages;
+      const rest = pages.filter((p) => !recent.includes(p));
+      return [
+        ...recent.map((e) => ({ ...e, group: "Sist brukt" })),
+        ...rest.map((e) => ({ ...e, group: "Alle sider" })),
+      ];
+    }
+
+    const byScore = <T extends { score: number }>(a: T, b: T) => b.score - a.score;
+    const pageHits = pages
+      .map((entry) => ({ entry, score: scoreEntry(entry, q) }))
+      .filter((h) => h.score > 0)
+      .sort(byScore);
+
+    const tabHits = [
+      ...BUILTIN_FAGLIG_TABS,
+      ...docTabs.map<FagligTabOption>((d) => ({
+        id: d.id,
+        label: d.title,
+        emoji: d.emoji,
+        keywords: ["dokument", "faglig"],
+      })),
+    ]
+      .map((tab) => {
+        const entry: SearchEntry = {
+          id: `tab:${tab.id}`,
+          label: tab.label,
+          path: "/produkt-og-rad",
+          Icon: LightbulbOutlinedIcon,
+          color: "#8E44AD",
+          emoji: tab.emoji,
+          description: "Fane i Produkt og råd",
+          state: { activeTab: 1, selectedFagligDocId: tab.id },
+          kind: "tab",
+        };
+        return { entry, score: scoreEntry({ label: tab.label, keywords: tab.keywords }, q) };
+      })
+      .filter((h) => h.score > 0)
+      .sort(byScore)
+      .slice(0, 5);
+
+    const templateHits = searchTemplates
+      .map((t) => {
+        const entry: SearchEntry = {
+          id: `std:${t.id}`,
+          label: t.title,
+          path: "/standardtekster",
+          Icon: DescriptionIcon,
+          color: "#4BC76A",
+          description: t.category ? `Standardtekst · ${t.category}` : "Standardtekst",
+          state: { palettePrefill: { templateId: t.id } },
+          kind: "template",
+        };
+        const base = scoreEntry({ label: t.title, keywords: t.category ? [t.category] : [] }, q);
+        // Favoritter først når de ellers passer like godt.
+        return { entry, score: base > 0 && searchFavoriteIds.includes(t.id) ? base + 8 : base };
+      })
+      .filter((h) => h.score > 0)
+      .sort(byScore)
+      .slice(0, 6);
+
+    // Gruppen med det beste treffet kommer først.
+    return [
+      { name: "Sider", hits: pageHits },
+      { name: "Faner i Produkt og råd", hits: tabHits },
+      { name: "Standardtekster", hits: templateHits },
+    ]
+      .filter((g) => g.hits.length > 0)
+      .sort((a, b) => b.hits[0].score - a.hits[0].score)
+      .flatMap((g) => g.hits.map((h) => ({ ...h.entry, group: g.name })));
+  }, [query, recentIds, docTabs, searchTemplates, searchFavoriteIds, hasRekspertAccess, hasAdminAccess, hasOwnerAccess]);
+
+  // Overskrifter bare når listen har mer enn én gruppe.
+  const showGroupHeaders = useMemo(() => new Set(entries.map((e) => e.group)).size > 1, [entries]);
   const isScoped = scopedPage !== null;
   const command = scopedPage ? PAGE_COMMANDS[scopedPage.path] : null;
   const preview = command?.parsePreview(commandQuery) ?? null;
@@ -463,6 +608,21 @@ export function GlobalSearch({ open, onClose }: Props) {
   const isOmeqScoped = isScoped && scopedPage?.path === "/omeq";
   const isFagligScoped = isScoped && scopedPage?.scopeMode === "fagligTabs";
   const isTilbakemeldingScoped = isScoped && scopedPage?.path === "/tilbakemelding";
+
+  // Henter faner og standardtekster første gang noe skrives (begge huskes, så det er billig senere).
+  useEffect(() => {
+    if (!open || isScoped || !query.trim() || searchDataRequestedRef.current) return;
+    searchDataRequestedRef.current = true;
+    void loadFagligDocTabs().then(setDocTabs);
+    void readCachedOrFetchStandardTekster()
+      .then((all) => {
+        setSearchTemplates(all.filter((t) => t.isActive !== false));
+        setSearchFavoriteIds(readStandardteksterFavorites(user?.uid ?? null));
+      })
+      .catch(() => {
+        searchDataRequestedRef.current = false;
+      });
+  }, [open, isScoped, query, user?.uid]);
   const omeqSelectedParsed = useMemo(() => {
     if (!omeqSelectedMedication) return null;
     return parseMedicationInput(
@@ -813,6 +973,8 @@ export function GlobalSearch({ open, onClose }: Props) {
       setCommandQuery("");
       setScopedPage(null);
       setActiveIndex(0);
+      setRecentIds(readRecentIds());
+      searchDataRequestedRef.current = false;
       setTimeout(() => inputRef.current?.focus(), 60);
     }
   }, [open]);
@@ -824,15 +986,6 @@ export function GlobalSearch({ open, onClose }: Props) {
   useEffect(() => {
     activeItemRef.current?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
-
-  // Clean up any pending click timer on unmount or close
-  useEffect(() => {
-    if (!open && clickTimerRef.current) {
-      clearTimeout(clickTimerRef.current);
-      clickTimerRef.current = null;
-      pendingClickEntryRef.current = null;
-    }
-  }, [open]);
 
   // Interaksjonssøk: auto-select on exact 7-char ATC input
   useEffect(() => {
@@ -928,19 +1081,16 @@ export function GlobalSearch({ open, onClose }: Props) {
   const loadFagligTabs = useCallback(async () => {
     setFagligLoading(true);
     try {
-      const snapshot = await getDocs(fsQuery(collection(db, "fagligDocuments"), orderBy("updatedAtMs", "desc")));
-      const dynamicTabs: FagligTabOption[] = snapshot.docs.map((snap) => {
-        const data = snap.data() as Record<string, unknown>;
-        return {
-          id: snap.id,
-          label: String(data.title ?? "Nytt dokument").trim() || "Nytt dokument",
-          emoji: typeof data.emoji === "string" ? data.emoji : undefined,
+      const docs = await loadFagligDocTabs();
+      setFagligTabs([
+        ...BUILTIN_FAGLIG_TABS,
+        ...docs.map<FagligTabOption>((d) => ({
+          id: d.id,
+          label: d.title,
+          emoji: d.emoji,
           keywords: ["dokument", "faglig"],
-        };
-      });
-      setFagligTabs([...BUILTIN_FAGLIG_TABS, ...dynamicTabs]);
-    } catch {
-      setFagligTabs(BUILTIN_FAGLIG_TABS);
+        })),
+      ]);
     } finally {
       setFagligLoading(false);
     }
@@ -1335,38 +1485,44 @@ export function GlobalSearch({ open, onClose }: Props) {
     [scopedPage, tilbakemeldingFilteredNotes, commandQuery, navigate, onClose],
   );
 
-  const handleItemClick = useCallback((entry: SearchEntry) => {
-    const hasCommand = Boolean(PAGE_COMMANDS[entry.path]);
+  /** Kan treffet åpnes som kommando (Tab)? Bare hele sider har det. */
+  const hasCommandMode = useCallback(
+    (entry: SearchEntry) => (entry.kind ?? "page") === "page" && Boolean(PAGE_COMMANDS[entry.path] || entry.scopeMode),
+    []
+  );
 
-    if (!hasCommand) {
+  const openEntry = useCallback(
+    (entry: SearchEntry) => {
+      if ((entry.kind ?? "page") === "page") rememberRecentId(entry.id);
       navigateTo(entry);
-      return;
-    }
+    },
+    [navigateTo]
+  );
 
-    if (clickTimerRef.current) {
-      // Second click within 250ms → double-click → navigate
-      clearTimeout(clickTimerRef.current);
-      clickTimerRef.current = null;
-      pendingClickEntryRef.current = null;
-      navigateTo(entry);
-      return;
-    }
+  /** Åpner treffet i det andre vinduet i delt visning (og slår på delt visning om den er av). */
+  const openEntryBeside = useCallback(
+    (entry: SearchEntry) => {
+      if ((entry.kind ?? "page") === "page") rememberRecentId(entry.id);
+      if (openBeside(entry.path, entry.state, { openIfClosed: true })) onClose();
+      else navigateTo(entry);
+    },
+    [openBeside, onClose, navigateTo]
+  );
 
-    // First click → wait to see if second follows; if not, enter scoped mode
-    pendingClickEntryRef.current = entry;
-    clickTimerRef.current = setTimeout(() => {
-      clickTimerRef.current = null;
-      const pending = pendingClickEntryRef.current;
-      pendingClickEntryRef.current = null;
-      if (pending) enterScopeMode(pending);
-    }, 250);
-  }, [navigateTo, enterScopeMode]);
+  const handleItemClick = useCallback(
+    (entry: SearchEntry, e: React.MouseEvent) => {
+      if (e.shiftKey && canOpenBeside) openEntryBeside(entry);
+      else openEntry(entry);
+    },
+    [canOpenBeside, openEntry, openEntryBeside]
+  );
 
-  // Keyboard handling
+  // Keyboard handling. Håndtereren leser alltid siste tilstand via en ref, og lytteren settes på bare
+  // én gang mens søket er åpent (i stedet for å byttes ved hvert tastetrykk).
+  const onKeyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    if (!open) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
+    onKeyDownRef.current = (e: KeyboardEvent) => {
+      if (!open) return;
       const isCtrlCmd = e.ctrlKey || e.metaKey;
 
       if (isScoped) {
@@ -1568,26 +1724,30 @@ export function GlobalSearch({ open, onClose }: Props) {
         e.preventDefault();
         const entry = entries[activeIndex];
         if (!entry) return;
-        if (isCtrlCmd && PAGE_COMMANDS[entry.path]) {
+        if (e.shiftKey && canOpenBeside) {
+          openEntryBeside(entry);
+        } else if (isCtrlCmd && hasCommandMode(entry)) {
           enterScopeMode(entry);
         } else {
-          navigateTo(entry);
+          openEntry(entry);
         }
+      } else if (e.key === "Tab" && !e.shiftKey && !isCtrlCmd) {
+        // Tab åpner siden som kommando (der den har det). Fokus skal uansett bli i søkefeltet.
+        e.preventDefault();
+        const entry = entries[activeIndex];
+        if (entry && hasCommandMode(entry)) enterScopeMode(entry);
       } else if (e.key === "Escape") {
         onClose();
       }
     };
+  });
 
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [
-    open, isScoped, isStdScoped, isIntScoped, isOmeqScoped, isFagligScoped, isTilbakemeldingScoped, entries, activeIndex, scopedPage, commandQuery,
-    stdStep, stdFilteredTemplates, stdDropdownIndex, stdHasPreparat, stdSelectedPreparats,
-    intFilteredOptions, intDropdownIndex, intSelected, intResults, intActiveResult, omeqSelectedMedication, omeqSelectedIsDepotPatch, omeqSuggestions, omeqDropdownIndex, omeqDoseText, omeqPreparedRows, omeqDraftReady, omeqDraftIsDuplicate, fagligFilteredOptions, fagligDropdownIndex, tilbakemeldingFilteredNotes, tilbakemeldingDropdownIndex,
-    navigateTo, enterScopeMode, exitScopeMode, onClose,
-    selectStdTemplate, goBackToStdStep0, navigateWithStdPrefill, commitPreparatChip,
-    selectIntEntity, navigateWithIntSelected, navigateWithIntResult, selectOmeqSuggestion, commitOmeqRow, navigateWithOmeqSelection, navigateWithFagligSelection, navigateWithTilbakemeldingSelection,
-  ]);
+  useEffect(() => {
+    if (!open) return;
+    const listener = (e: KeyboardEvent) => onKeyDownRef.current(e);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, [open]);
 
   const shortcutLabel = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌃ Space" : "Ctrl Space";
 
@@ -1597,6 +1757,7 @@ export function GlobalSearch({ open, onClose }: Props) {
       onClose={onClose}
       maxWidth={false}
       fullWidth
+      aria-labelledby="global-search-title"
       PaperProps={{
         sx: {
           width: { xs: "calc(100vw - 24px)", sm: "min(784px, calc(100vw - 120px))" },
@@ -1635,6 +1796,14 @@ export function GlobalSearch({ open, onClose }: Props) {
         },
       }}
     >
+      {/* Skjermlesere: navn på dialogen og antall treff (usynlig). */}
+      <Box id="global-search-title" sx={visuallyHiddenSx}>
+        Globalt søk
+      </Box>
+      <Box role="status" aria-live="polite" sx={visuallyHiddenSx}>
+        {!isScoped && query.trim() ? (entries.length > 0 ? `${entries.length} treff` : "Ingen treff") : ""}
+      </Box>
+
       {/* ── Search / command input ── */}
       <Box
         sx={{
@@ -1715,10 +1884,22 @@ export function GlobalSearch({ open, onClose }: Props) {
               ? "Søk etter dokumentfane..."
               : isScoped
               ? (command?.placeholder ?? "")
-              : "Søk etter side..."
+              : "Søk etter side, fane eller standardtekst..."
           }
           fullWidth
           variant="standard"
+          inputProps={
+            isScoped
+              ? undefined
+              : {
+                  role: "combobox",
+                  "aria-label": "Søk etter side, fane eller standardtekst",
+                  "aria-expanded": true,
+                  "aria-controls": "global-search-listbox",
+                  "aria-autocomplete": "list",
+                  "aria-activedescendant": entries.length > 0 ? `global-search-opt-${activeIndex}` : undefined,
+                }
+          }
           InputProps={{
             disableUnderline: true,
             sx: { fontSize: "1.24rem", fontWeight: 500, letterSpacing: "-0.01em" },
@@ -2817,54 +2998,93 @@ export function GlobalSearch({ open, onClose }: Props) {
               <Typography color="text.secondary" variant="body2">
                 Ingen resultater for «{query}»
               </Typography>
+              <Typography color="text.disabled" variant="caption" sx={{ display: "block", mt: 0.5 }}>
+                Prøv navnet på en side, en fane eller en standardtekst
+              </Typography>
             </Box>
           ) : (
-            <List disablePadding sx={{ py: 0.5 }}>
+            <List
+              disablePadding
+              sx={{ py: 0.5 }}
+              role="listbox"
+              id="global-search-listbox"
+              aria-label="Søkeresultater"
+            >
               {entries.map((entry, i) => {
                 const isActive = i === activeIndex;
+                const showHeader =
+                  showGroupHeaders && entry.group && (i === 0 || entries[i - 1].group !== entry.group);
                 return (
-                  <ListItemButton
-                    key={entry.id}
-                    ref={isActive ? (activeItemRef as React.RefObject<HTMLDivElement>) : undefined}
-                    selected={isActive}
-                    onClick={() => handleItemClick(entry)}
-                    onMouseMove={() => setActiveIndex(i)}
-                    sx={{
-                      mx: 0.75,
-                      my: 0.25,
-                      borderRadius: 2,
-                      px: 1.5,
-                      py: 1,
-                      borderLeft: `3px solid ${isActive ? entry.color : "transparent"}`,
-                      transition: "background-color 80ms, border-color 80ms",
-                      "&.Mui-selected": {
-                        backgroundColor: (theme) =>
-                          alpha(entry.color, theme.palette.mode === "dark" ? 0.16 : 0.09),
-                      },
-                      "&.Mui-selected:hover": {
-                        backgroundColor: (theme) =>
-                          alpha(entry.color, theme.palette.mode === "dark" ? 0.2 : 0.12),
-                      },
-                    }}
-                  >
-                    <ListItemIcon sx={{ minWidth: 38, color: entry.color }}>
-                      <entry.Icon sx={{ fontSize: 22 }} />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary={entry.label}
-                      secondary={entry.path}
-                      primaryTypographyProps={{
-                        fontWeight: isActive ? 600 : 400,
-                        fontSize: "0.95rem",
-                      }}
-                      secondaryTypographyProps={{ fontSize: "0.75rem", sx: { opacity: 0.6 } }}
-                    />
-                    {isActive && (
-                      <KeyboardReturnRoundedIcon
-                        sx={{ fontSize: 16, color: "text.disabled", ml: 1 }}
-                      />
+                  <React.Fragment key={entry.id}>
+                    {showHeader && (
+                      <Typography
+                        role="presentation"
+                        variant="overline"
+                        sx={{
+                          display: "block",
+                          px: 2.25,
+                          pt: i === 0 ? 0.75 : 1.5,
+                          pb: 0.25,
+                          lineHeight: 1.6,
+                          letterSpacing: "0.08em",
+                          color: "text.disabled",
+                        }}
+                      >
+                        {entry.group}
+                      </Typography>
                     )}
-                  </ListItemButton>
+                    <ListItemButton
+                      id={`global-search-opt-${i}`}
+                      role="option"
+                      aria-selected={isActive}
+                      ref={isActive ? (activeItemRef as React.RefObject<HTMLDivElement>) : undefined}
+                      selected={isActive}
+                      onClick={(e) => handleItemClick(entry, e)}
+                      onMouseMove={() => setActiveIndex(i)}
+                      sx={{
+                        mx: 0.75,
+                        my: 0.25,
+                        borderRadius: 2,
+                        px: 1.5,
+                        py: 1,
+                        borderLeft: `3px solid ${isActive ? entry.color : "transparent"}`,
+                        transition: "background-color 80ms, border-color 80ms",
+                        "&.Mui-selected": {
+                          backgroundColor: (theme) =>
+                            alpha(entry.color, theme.palette.mode === "dark" ? 0.16 : 0.09),
+                        },
+                        "&.Mui-selected:hover": {
+                          backgroundColor: (theme) =>
+                            alpha(entry.color, theme.palette.mode === "dark" ? 0.2 : 0.12),
+                        },
+                      }}
+                    >
+                      <ListItemIcon sx={{ minWidth: 38, color: entry.color }}>
+                        {entry.emoji ? (
+                          <Box component="span" aria-hidden sx={{ fontSize: 20, lineHeight: 1 }}>
+                            {entry.emoji}
+                          </Box>
+                        ) : (
+                          <entry.Icon sx={{ fontSize: 22 }} />
+                        )}
+                      </ListItemIcon>
+                      <ListItemText
+                        primary={entry.label}
+                        secondary={entry.description ?? entry.path}
+                        primaryTypographyProps={{
+                          fontWeight: isActive ? 600 : 400,
+                          fontSize: "0.95rem",
+                          noWrap: true,
+                        }}
+                        secondaryTypographyProps={{ fontSize: "0.75rem", noWrap: true, sx: { opacity: 0.6 } }}
+                      />
+                      {isActive && (
+                        <KeyboardReturnRoundedIcon
+                          sx={{ fontSize: 16, color: "text.disabled", ml: 1 }}
+                        />
+                      )}
+                    </ListItemButton>
+                  </React.Fragment>
                 );
               })}
             </List>
@@ -2951,8 +3171,10 @@ export function GlobalSearch({ open, onClose }: Props) {
           <>
             <KbdHint keys={["↑", "↓"]} label="naviger" />
             <KbdHint keys={["↵"]} label="åpne" />
-            <KbdHint keys={["klikk"]} label="kommando" />
-            <KbdHint keys={["2×"]} label="navigér" />
+            {entries[activeIndex] && hasCommandMode(entries[activeIndex]) && (
+              <KbdHint keys={["Tab"]} label="kommando" />
+            )}
+            {canOpenBeside && <KbdHint keys={["Shift", "↵"]} label="ved siden av" />}
             <KbdHint keys={["Esc"]} label="lukk" />
           </>
         )}
@@ -2960,6 +3182,18 @@ export function GlobalSearch({ open, onClose }: Props) {
     </Dialog>
   );
 }
+
+const visuallyHiddenSx = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  margin: -1,
+  padding: 0,
+  border: 0,
+} as const;
 
 function KbdHint({ keys, label }: { keys: string[]; label: string }) {
   return (

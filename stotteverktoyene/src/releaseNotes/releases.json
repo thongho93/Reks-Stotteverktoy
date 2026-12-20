@@ -1,5 +1,27 @@
 [
   {
+    "id": "2026-12-20-2",
+    "date": "2026-12-20",
+    "summary": "Søket (Ctrl + K) finner nå sider, faner og standardtekster direkte, og er raskere å bruke.",
+    "items": [
+      {
+        "type": "nytt",
+        "title": "Søk i alt fra første tast",
+        "text": "Skriv for eksempel «migrene», «knuse» eller «hyppig uttak» så hopper du rett til riktig fane eller standardtekst. Lagerbeholdning, Profil og Hva er nytt finnes nå også i søket. Beste treff kommer øverst."
+      },
+      {
+        "type": "forbedret",
+        "title": "Raskere å bruke",
+        "text": "Ctrl + K åpner søket (Ctrl + Space virker fortsatt). Ett klikk åpner siden, Tab åpner den som kommando, og sist brukte sider ligger øverst når feltet er tomt."
+      },
+      {
+        "type": "nytt",
+        "title": "Åpne ved siden av",
+        "text": "Trykk Shift + Enter for å åpne treffet i det andre vinduet i delt visning. Er delt visning av, slås den på."
+      }
+    ]
+  },
+  {
     "id": "2026-12-20",
     "date": "2026-12-20",
     "summary": "Delt visning er blitt tydeligere: du ser hvilket vindu du jobber i, og standardtekster åpnes ved siden av.",

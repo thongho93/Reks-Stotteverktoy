@@ -71,6 +71,7 @@ import {
   SPLIT_FOCUS_MESSAGE,
   SPLIT_NAVIGATE_MESSAGE,
   SPLIT_OPEN_MAIN_MESSAGE,
+  SPLIT_READY_MESSAGE,
   SPLIT_PATH_MESSAGE,
   SPLIT_SWITCH_MESSAGE,
   useSplitView,
@@ -1147,6 +1148,8 @@ function EmbeddedBody() {
       navigate(data.path, { state: data.state ?? undefined });
     };
     window.addEventListener("message", onMessage);
+    // Si fra at vi kan ta imot meldinger. Hovedvinduet venter på det når det åpner panelet med data.
+    window.parent.postMessage({ type: SPLIT_READY_MESSAGE }, window.location.origin);
     return () => window.removeEventListener("message", onMessage);
   }, [navigate]);
 
@@ -1156,8 +1159,11 @@ function EmbeddedBody() {
     return true;
   }, []);
 
+  // Fra panelet kan en side alltid åpnes i hovedvinduet.
+  const embeddedBridge = React.useMemo(() => ({ openBeside, canOpenBeside: true }), [openBeside]);
+
   return (
-    <SplitBridgeProvider value={openBeside}>
+    <SplitBridgeProvider value={embeddedBridge}>
       <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
         <GlobalSearch open={searchOpen} onClose={closeSearch} />
         {/* Panelet har sin egen meny som styrer siden i panelet. Den starter smal for å spare plass. */}
@@ -1238,9 +1244,18 @@ function FullLayoutBody() {
   }, [split.active, switchPane]);
 
   // Sender brukeren videre til en annen side i det andre vinduet. I hovedvinduet er det panelet; i panelet er det hovedvinduet.
+  // Data (state) som venter på at panelet skal bli klart, når delt visning åpnes fra for eksempel søket.
+  const pendingPanelNavRef = React.useRef<{ path: string; state: unknown } | null>(null);
+  const { active: splitActive, available: splitAvailable, openWith: openPanelWith } = split;
   const openBeside = React.useCallback<OpenBeside>(
-    (path, state) => {
-      if (!split.active) return false;
+    (path, state, options) => {
+      if (!splitActive) {
+        if (!options?.openIfClosed || !splitAvailable) return false;
+        // Panelet starter på siden. Eventuell data sendes når panelet melder at det er klart.
+        pendingPanelNavRef.current = state === undefined ? null : { path, state };
+        openPanelWith(path);
+        return true;
+      }
       panelFrameRef.current?.contentWindow?.postMessage(
         { type: SPLIT_NAVIGATE_MESSAGE, path, state },
         window.location.origin
@@ -1248,8 +1263,17 @@ function FullLayoutBody() {
       focusPane("panel");
       return true;
     },
-    [split.active, focusPane]
+    [splitActive, splitAvailable, openPanelWith, focusPane]
   );
+  const sendPendingToPanel = React.useCallback(() => {
+    const pending = pendingPanelNavRef.current;
+    if (!pending) return;
+    pendingPanelNavRef.current = null;
+    panelFrameRef.current?.contentWindow?.postMessage(
+      { type: SPLIT_NAVIGATE_MESSAGE, path: pending.path, state: pending.state },
+      window.location.origin
+    );
+  }, []);
   const openInMain = React.useCallback(
     (path: string, state?: unknown) => {
       guardedNavigate(path, { state: state ?? undefined });
@@ -1288,8 +1312,13 @@ function FullLayoutBody() {
     </>
   );
 
+  const fullBridge = React.useMemo(
+    () => ({ openBeside, canOpenBeside: splitAvailable }),
+    [openBeside, splitAvailable]
+  );
+
   return (
-    <SplitBridgeProvider value={openBeside}>
+    <SplitBridgeProvider value={fullBridge}>
       <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
         <GlobalSearch open={searchOpen} onClose={closeSearch} />
         <Suspense fallback={null}>
@@ -1410,6 +1439,7 @@ function FullLayoutBody() {
                   onFocusPane={() => setActivePane("panel")}
                   onSwitchPane={switchPane}
                   onOpenInMain={openInMain}
+                  onReady={sendPendingToPanel}
                   onLoad={() => {
                     // Åpnet du siden i panelet (pil ved menyen, Shift-klikk), skal tastene gå dit med en gang.
                     if (split.activePane === "panel") panelFrameRef.current?.contentWindow?.focus();

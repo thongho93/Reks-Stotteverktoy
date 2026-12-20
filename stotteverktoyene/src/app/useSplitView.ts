@@ -13,6 +13,8 @@ export const SPLIT_SWITCH_MESSAGE = "reks-split-switch";
 export const SPLIT_NAVIGATE_MESSAGE = "reks-split-navigate";
 /** Panelet ber hovedvinduet åpne en side, eventuelt med data. */
 export const SPLIT_OPEN_MAIN_MESSAGE = "reks-split-open-main";
+/** Panelet er ferdig lastet og kan ta imot meldinger (brukes når delt visning åpnes med data). */
+export const SPLIT_READY_MESSAGE = "reks-split-ready";
 
 /** Hvilket av de to vinduene brukeren jobber i. */
 export type SplitPaneId = "main" | "panel";

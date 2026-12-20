@@ -5,8 +5,9 @@ export function useGlobalSearchHotkey() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      // Ctrl/Cmd + Space åpner globalt søk. Vanlig mellomrom er ledig for sidene (f.eks. søk i Melkeerstatning).
+      // Ctrl/Cmd + Space eller Ctrl/Cmd + K åpner globalt søk. Vanlig mellomrom er ledig for sidene
+      // (f.eks. søk i Melkeerstatning).
+      if (e.code !== "Space" && e.code !== "KeyK") return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
 
       e.preventDefault();
