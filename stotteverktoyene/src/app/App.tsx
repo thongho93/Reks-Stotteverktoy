@@ -64,12 +64,18 @@ import {
   useGuardedNavigate,
   useNavigationGuard,
 } from "../shared/hooks/useNavigationGuard";
-import { SplitDivider, SplitPane } from "./splitView";
+import { PaneAction, PaneHeader, SplitDivider, SplitPane } from "./splitView";
+import { SplitBridgeProvider, pageTitleFor, type OpenBeside } from "./splitBridge";
 import {
   isSplitEmbedded,
+  SPLIT_FOCUS_MESSAGE,
+  SPLIT_NAVIGATE_MESSAGE,
+  SPLIT_OPEN_MAIN_MESSAGE,
   SPLIT_PATH_MESSAGE,
+  SPLIT_SWITCH_MESSAGE,
   useSplitView,
 } from "./useSplitView";
+import OpenInFullRoundedIcon from "@mui/icons-material/OpenInFullRounded";
 import VerticalSplitRoundedIcon from "@mui/icons-material/VerticalSplitRounded";
 import HorizontalSplitRoundedIcon from "@mui/icons-material/HorizontalSplitRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
@@ -1082,7 +1088,16 @@ const NO_SPLIT: SidebarSplitProps = { available: false, active: false, onToggle:
 
 /** Høyre panel i delt visning: samme sider og egen meny. Melder fra til hovedvinduet hvilken side den står på. */
 function EmbeddedLayout() {
+  return (
+    <NavigationGuardProvider>
+      <EmbeddedBody />
+    </NavigationGuardProvider>
+  );
+}
+
+function EmbeddedBody() {
   const location = useLocation();
+  const navigate = useGuardedNavigate();
   const { isAnbruddRoute, keepAnbruddMounted } = useAnbruddMount();
   const { open: searchOpen, closeSearch } = useGlobalSearchHotkey();
   // Egen tilstand, ikke lagret: hovedvinduets valg av smal/bred meny skal ikke påvirkes.
@@ -1100,8 +1115,49 @@ function EmbeddedLayout() {
     );
   }, [location.pathname, location.search]);
 
+  // Fortell hovedvinduet at det er her brukeren jobber (klikk, fokus eller tastetrykk), og at F6 skal
+  // bytte vindu. Da går Ctrl + V, Esc og auto-lim inn alltid til vinduet brukeren faktisk står i.
+  React.useEffect(() => {
+    const tell = (type: string) => window.parent.postMessage({ type }, window.location.origin);
+    const onActive = () => tell(SPLIT_FOCUS_MESSAGE);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F6" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        tell(SPLIT_SWITCH_MESSAGE);
+      }
+    };
+    window.addEventListener("focus", onActive);
+    document.addEventListener("pointerdown", onActive, true);
+    document.addEventListener("focusin", onActive, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("focus", onActive);
+      document.removeEventListener("pointerdown", onActive, true);
+      document.removeEventListener("focusin", onActive, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+
+  // Hovedvinduet ber panelet åpne en side (med data, for eksempel utfylt standardtekst).
+  React.useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent) return;
+      const data = e.data as { type?: string; path?: unknown; state?: unknown } | null;
+      if (data?.type !== SPLIT_NAVIGATE_MESSAGE || typeof data.path !== "string" || !data.path.startsWith("/")) return;
+      navigate(data.path, { state: data.state ?? undefined });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [navigate]);
+
+  // En side i panelet som vil sende brukeren videre, åpner den i hovedvinduet.
+  const openBeside = React.useCallback<OpenBeside>((path, state) => {
+    window.parent.postMessage({ type: SPLIT_OPEN_MAIN_MESSAGE, path, state }, window.location.origin);
+    return true;
+  }, []);
+
   return (
-    <NavigationGuardProvider>
+    <SplitBridgeProvider value={openBeside}>
       <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
         <GlobalSearch open={searchOpen} onClose={closeSearch} />
         {/* Panelet har sin egen meny som styrer siden i panelet. Den starter smal for å spare plass. */}
@@ -1110,7 +1166,7 @@ function EmbeddedLayout() {
           <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
         </Box>
       </Box>
-    </NavigationGuardProvider>
+    </SplitBridgeProvider>
   );
 }
 
@@ -1143,8 +1199,64 @@ function FullLayoutBody() {
   // Delt visning: hovedsiden og en ekstra side i en egen kopi av appen, side om side eller stablet.
   const split = useSplitView();
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const mainPaneRef = React.useRef<HTMLDivElement>(null);
+  const panelFrameRef = React.useRef<HTMLIFrameElement>(null);
+  const location = useLocation();
   const navigate = useNavigate();
+  const guardedNavigate = useGuardedNavigate();
   const { getGuard } = useNavigationGuard();
+  const { setActivePane, activePane } = split;
+
+  // Gjør et vindu aktivt og flytt tastaturfokus dit, så Ctrl + V, Esc og auto-lim inn går til riktig side.
+  const focusPane = React.useCallback(
+    (pane: "main" | "panel") => {
+      setActivePane(pane);
+      if (pane === "panel") {
+        panelFrameRef.current?.contentWindow?.focus();
+      } else {
+        mainPaneRef.current?.focus({ preventScroll: true });
+      }
+    },
+    [setActivePane]
+  );
+  const switchPane = React.useCallback(
+    () => focusPane(activePane === "main" ? "panel" : "main"),
+    [focusPane, activePane]
+  );
+
+  // F6 bytter mellom vinduene. Fra panelet kommer den som melding (se EmbeddedBody).
+  React.useEffect(() => {
+    if (!split.active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F6" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        switchPane();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [split.active, switchPane]);
+
+  // Sender brukeren videre til en annen side i det andre vinduet. I hovedvinduet er det panelet; i panelet er det hovedvinduet.
+  const openBeside = React.useCallback<OpenBeside>(
+    (path, state) => {
+      if (!split.active) return false;
+      panelFrameRef.current?.contentWindow?.postMessage(
+        { type: SPLIT_NAVIGATE_MESSAGE, path, state },
+        window.location.origin
+      );
+      focusPane("panel");
+      return true;
+    },
+    [split.active, focusPane]
+  );
+  const openInMain = React.useCallback(
+    (path: string, state?: unknown) => {
+      guardedNavigate(path, { state: state ?? undefined });
+      focusPane("main");
+    },
+    [guardedNavigate, focusPane]
+  );
 
   // Siden i panelet blir hovedside, og panelet lukkes. Har hovedsiden ulagrede endringer, viser den
   // sin egen dialog i stedet, og da blir alt som det var.
@@ -1157,83 +1269,158 @@ function FullLayoutBody() {
   const closeFirst = split.swapped ? split.closeAndReset : promotePane;
   const closeSecond = split.swapped ? promotePane : split.closeAndReset;
 
-  return (
-    <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
-      <GlobalSearch open={searchOpen} onClose={closeSearch} />
-      <Suspense fallback={null}>
-        <FeedbackLauncher />
-        <NoteReminderLauncher />
-      </Suspense>
-      <Sidebar
-        collapsed={collapsed}
-        onToggle={() => setCollapsed((v) => !v)}
-        split={{
-          available: split.available,
-          active: split.active,
-          onToggle: split.toggle,
-          onOpen: split.openWith,
-          menu: {
-            stacked: split.stacked,
-            canStack: split.canStack,
-            onToggleStacked: split.toggleStacked,
-            onSwap: split.swap,
-            onCloseFirst: closeFirst,
-            onCloseSecond: closeSecond,
-          },
-        }}
-      />
-      <Box
-        ref={contentRef}
-        sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: split.stacked ? "column" : "row" }}
-      >
-        <Box
-          component="main"
-          sx={{
-            order: split.swapped ? 2 : 0,
-            flex: split.active ? `0 0 calc(${split.ratio * 100}% - 5px)` : 1,
-            minWidth: 0,
-            minHeight: 0,
-            p: 2,
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-            // Delt visning: fastplasserte flater på siden (position: fixed), f.eks. bakgrunnen i
-            // Standardtekster, skal holde seg i sin egen kolonne. Uten dette tegnes de over panelet.
-            ...(split.active && { contain: "paint" }),
-          }}
+  const mainPosition = split.stacked ? (split.swapped ? "nederst" : "øverst") : split.swapped ? "høyre" : "venstre";
+  const panelPosition = split.stacked ? (split.swapped ? "øverst" : "nederst") : split.swapped ? "venstre" : "høyre";
+  const SwapIcon = split.stacked ? SwapVertRoundedIcon : SwapHorizRoundedIcon;
+  const shared = (
+    <>
+      <PaneAction label="Bytt plass på sidene" onClick={split.swap}>
+        <SwapIcon fontSize="small" />
+      </PaneAction>
+      {split.canStack && (
+        <PaneAction
+          label={split.stacked ? "Legg sidene side om side" : "Legg sidene over hverandre"}
+          onClick={split.toggleStacked}
         >
-          <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
-        </Box>
+          {split.stacked ? <VerticalSplitRoundedIcon fontSize="small" /> : <HorizontalSplitRoundedIcon fontSize="small" />}
+        </PaneAction>
+      )}
+    </>
+  );
 
-        {split.active && (
-          <>
-            <SplitDivider
-              containerRef={contentRef}
-              ratio={split.ratio}
-              onRatioChange={split.setRatio}
-              stacked={split.stacked}
-              reversed={split.swapped}
-              order={1}
-            />
+  return (
+    <SplitBridgeProvider value={openBeside}>
+      <Box sx={{ display: "flex", height: "100vh", overflow: "hidden" }}>
+        <GlobalSearch open={searchOpen} onClose={closeSearch} />
+        <Suspense fallback={null}>
+          <FeedbackLauncher />
+          <NoteReminderLauncher />
+        </Suspense>
+        <Sidebar
+          collapsed={collapsed}
+          onToggle={() => setCollapsed((v) => !v)}
+          split={{
+            available: split.available,
+            active: split.active,
+            onToggle: split.toggle,
+            onOpen: split.openWith,
+            menu: {
+              stacked: split.stacked,
+              canStack: split.canStack,
+              onToggleStacked: split.toggleStacked,
+              onSwap: split.swap,
+              onCloseFirst: closeFirst,
+              onCloseSecond: closeSecond,
+            },
+          }}
+        />
+        <Box
+          ref={contentRef}
+          sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: split.stacked ? "column" : "row" }}
+        >
+          <Box
+            ref={mainPaneRef}
+            tabIndex={-1}
+            onPointerDownCapture={split.active ? () => setActivePane("main") : undefined}
+            onFocusCapture={split.active ? () => setActivePane("main") : undefined}
+            sx={{
+              order: split.swapped ? 2 : 0,
+              flex: split.active ? `0 0 calc(${split.ratio * 100}% - 5px)` : 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              outline: "none",
+            }}
+          >
+            {split.active && (
+              <PaneHeader
+                title={pageTitleFor(location.pathname)}
+                active={split.activePane === "main"}
+                position={mainPosition}
+                onActivate={() => focusPane("main")}
+              >
+                {shared}
+                <PaneAction label="Lukk denne siden (den andre blir hovedside)" onClick={promotePane}>
+                  <CloseRoundedIcon fontSize="small" />
+                </PaneAction>
+              </PaneHeader>
+            )}
             <Box
-              component="section"
-              aria-label="Delt visning"
+              component="main"
               sx={{
-                order: split.swapped ? 0 : 2,
                 flex: 1,
                 minWidth: 0,
                 minHeight: 0,
+                p: 2,
                 display: "flex",
                 flexDirection: "column",
                 overflow: "hidden",
+                // Delt visning: fastplasserte flater på siden (position: fixed), f.eks. bakgrunnen i
+                // Standardtekster, skal holde seg i sin egen kolonne. Uten dette tegnes de over panelet.
+                ...(split.active && { contain: "paint" }),
               }}
             >
-              <SplitPane key={split.openCount} entryPath={split.entryPath} onPathChange={split.setPath} />
+              <MainContent isAnbruddRoute={isAnbruddRoute} keepAnbruddMounted={keepAnbruddMounted} />
             </Box>
-          </>
-        )}
+          </Box>
+
+          {split.active && (
+            <>
+              <SplitDivider
+                containerRef={contentRef}
+                ratio={split.ratio}
+                onRatioChange={split.setRatio}
+                stacked={split.stacked}
+                reversed={split.swapped}
+                order={1}
+              />
+              <Box
+                component="section"
+                aria-label="Delt visning"
+                sx={{
+                  order: split.swapped ? 0 : 2,
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  overflow: "hidden",
+                }}
+              >
+                <PaneHeader
+                  title={pageTitleFor(split.path)}
+                  active={split.activePane === "panel"}
+                  position={panelPosition}
+                  onActivate={() => focusPane("panel")}
+                >
+                  {shared}
+                  <PaneAction label="Gjør denne siden til hovedside" onClick={promotePane}>
+                    <OpenInFullRoundedIcon fontSize="small" />
+                  </PaneAction>
+                  <PaneAction label="Lukk denne siden" onClick={split.closeAndReset}>
+                    <CloseRoundedIcon fontSize="small" />
+                  </PaneAction>
+                </PaneHeader>
+                <SplitPane
+                  key={split.openCount}
+                  frameRef={panelFrameRef}
+                  entryPath={split.entryPath}
+                  onPathChange={split.setPath}
+                  onFocusPane={() => setActivePane("panel")}
+                  onSwitchPane={switchPane}
+                  onOpenInMain={openInMain}
+                  onLoad={() => {
+                    // Åpnet du siden i panelet (pil ved menyen, Shift-klikk), skal tastene gå dit med en gang.
+                    if (split.activePane === "panel") panelFrameRef.current?.contentWindow?.focus();
+                  }}
+                />
+              </Box>
+            </>
+          )}
+        </Box>
       </Box>
-    </Box>
+    </SplitBridgeProvider>
   );
 }
 
