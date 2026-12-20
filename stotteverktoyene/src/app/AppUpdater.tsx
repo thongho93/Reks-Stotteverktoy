@@ -54,7 +54,8 @@ export default function AppUpdater() {
   const navigate = useNavigate();
   const prevPath = useRef(location.pathname);
 
-  const bundledLatestId = BUNDLED_RELEASES[0]?.id ?? "";
+  // Høyeste id, ikke bare første innslag: «sett»-sjekken sammenligner id-er, så rekkefølgen i filen skal ikke avgjøre.
+  const bundledLatestId = BUNDLED_RELEASES.reduce((maks, r) => (r.id > maks ? r.id : maks), "");
   // Ny bruker (ingenting lagret) skal ikke møte hele historikken: da regnes alt i bunten som sett.
   const [seenId, setSeenId] = useState<string>(() => readSeenReleaseId() ?? bundledLatestId);
   const [updating, setUpdating] = useState(false);
