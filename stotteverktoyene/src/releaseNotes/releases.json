@@ -1,17 +1,5 @@
 [
   {
-    "id": "2026-12-19-4",
-    "date": "2026-12-19",
-    "summary": "Migrene-fanen i Produkt og råd er bygget om fra PDF til en fane du kan søke i.",
-    "items": [
-      {
-        "type": "forbedret",
-        "title": "Migrene som egen fane, ikke PDF",
-        "text": "Dosering, maks utlevering for 3 måneder, kommentarer og refusjon står nå som kompakte kort per virkestoff, med døgndose og maks utlevering først. Du kan søke på virkestoff eller merkenavn (for eksempel Imigran eller Vydura) og velge bare triptaner eller gepanter. Veiledning og refusjonsoversikt ligger på egne underfaner, så siden blir kortere. Innholdet er det samme som i PDF-en."
-      }
-    ]
-  },
-  {
     "id": "2026-12-19-5",
     "date": "2026-12-19",
     "summary": "OMEQ-beregningen varsler når et preparat ikke er med i summen, og er raskere å bruke.",
@@ -30,6 +18,18 @@
         "type": "forbedret",
         "title": "Angre og husk i fanen",
         "text": "Esc eller Nullstill kan angres i noen sekunder. Det du har fylt inn huskes i opptil 30 minutter i denne fanen, også om du går til en annen side og tilbake. Summen blir stående synlig når listen er lang, og hjelpeteksten om morfindråper vises bare for dråper."
+      }
+    ]
+  },
+  {
+    "id": "2026-12-19-4",
+    "date": "2026-12-19",
+    "summary": "Migrene-fanen i Produkt og råd er bygget om fra PDF til en fane du kan søke i.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Migrene som egen fane, ikke PDF",
+        "text": "Dosering, maks utlevering for 3 måneder, kommentarer og refusjon står nå som kompakte kort per virkestoff, med døgndose og maks utlevering først. Du kan søke på virkestoff eller merkenavn (for eksempel Imigran eller Vydura) og velge bare triptaner eller gepanter. Veiledning og refusjonsoversikt ligger på egne underfaner, så siden blir kortere. Innholdet er det samme som i PDF-en."
       }
     ]
   },
