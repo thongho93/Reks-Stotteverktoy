@@ -80,10 +80,13 @@ const normalizeStrengthIdentity = (
   const perHourSuffix = strength.perHour ? "/time" : "";
   return `${numeric}${unit}${perHourSuffix}`;
 };
+// Samme preparat = samme navn, form og styrke. Ulike merkevarer med samme virkestoff og styrke
+// (f.eks. Altermol og Paralgin forte, begge med 30 mg kodein) er ulike preparater og kan brukes sammen.
 const resolveMedicationIdentity = (
   medicationText: string,
   productIndex: ProductIndexItem[],
 ): {
+  productName: string | null;
   substance: string | null;
   formulation: string | null;
   strength: string | null;
@@ -91,6 +94,7 @@ const resolveMedicationIdentity = (
   const raw = medicationText.trim();
   if (!raw) {
     return {
+      productName: null,
       substance: null,
       formulation: null,
       strength: null,
@@ -107,8 +111,9 @@ const resolveMedicationIdentity = (
       ) || null
     : null;
   const strength = normalizeStrengthIdentity(parsed.strength);
+  const productName = parsed.product?.name ? normalizeMedicationIdentityText(parsed.product.name) : null;
 
-  return { substance, formulation, strength };
+  return { productName, substance, formulation, strength };
 };
 const isDuplicateMedicationEntry = (
   rows: Row[],
@@ -117,7 +122,14 @@ const isDuplicateMedicationEntry = (
   productIndex: ProductIndexItem[],
 ) => {
   const nextIdentity = resolveMedicationIdentity(medicationText, productIndex);
-  if (!nextIdentity.substance || !nextIdentity.formulation || !nextIdentity.strength) return false;
+  if (
+    !nextIdentity.productName ||
+    !nextIdentity.substance ||
+    !nextIdentity.formulation ||
+    !nextIdentity.strength
+  ) {
+    return false;
+  }
 
   return rows.some((row) => {
     if (row.id === rowId) return false;
@@ -126,6 +138,8 @@ const isDuplicateMedicationEntry = (
     const existingIdentity = resolveMedicationIdentity(row.medicationText, productIndex);
 
     return (
+      !!existingIdentity.productName &&
+      nextIdentity.productName === existingIdentity.productName &&
       !!existingIdentity.substance &&
       !!existingIdentity.formulation &&
       !!existingIdentity.strength &&
