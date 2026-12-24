@@ -1,5 +1,22 @@
 [
   {
+    "id": "2026-12-24",
+    "date": "2026-12-24",
+    "summary": "Lagerbeholdning er mer oversiktlig med mange preparater, og du kan lage en AI-prompt når de er dekket til ulike datoer.",
+    "items": [
+      {
+        "type": "forbedret",
+        "title": "Alle preparatene i én oversikt",
+        "text": "Fra tre legemidler får hvert av dem én lav rad med dager igjen, dose og dato. Klikk på raden for å se utregning og uttak."
+      },
+      {
+        "type": "nytt",
+        "title": "Lag AI-prompt for felles tekst",
+        "text": "Velg standardtekst og preparater, kopier prompten og lim den inn i AI-chatten. Da får du én tekst der hvert preparat står med sin egen dato. Ikke skriv inn kundeopplysninger, og kontroller teksten før du sender den."
+      }
+    ]
+  },
+  {
     "id": "2026-12-20-2",
     "date": "2026-12-20",
     "summary": "Søket (Ctrl + K) finner nå sider, faner og standardtekster direkte, og er raskere å bruke.",

@@ -48,7 +48,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
@@ -57,10 +57,12 @@ import ContentPasteIcon from "@mui/icons-material/ContentPaste";
 import { alpha, createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
 
 import { pageFrameSx } from "../../../app/pageLayout";
+import { maanedOgAar } from "../lib/aiPrompt";
 import { hentOkt, lagreOkt, recordAv, tomOkt } from "../lib/okt";
 
 /** Bredden (px) siden må ha for at innlesingspanelet skal ligge til venstre for resultatene. */
 const TO_KOLONNER_FRA = 480;
+import { FellesTekstDialog, type FellesPreparat } from "../components/FellesTekstDialog";
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
 import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
@@ -409,6 +411,38 @@ const STANDARDTEKSTER = [
 
 type StatusKind = "mangler" | "tom" | "rod" | "gul" | "gronn";
 
+// Slår opp hvert preparat på varenummer i samme katalog som preparatsøket i Standardtekster,
+// og faller tilbake på navnet fra lagerbeholdning hvis varenummeret ikke finnes der.
+const slaaOppPreparater = async (
+  medlemmer: Array<VareMedlem & { erFlytende?: boolean }>,
+): Promise<Array<{ preparat: string; preparatKey: string; formulering: string }>> => {
+  let meds: Awaited<ReturnType<typeof loadMedicationItems>> = [];
+  try {
+    meds = await loadMedicationItems();
+  } catch {
+    // Katalogen kunne ikke lastes – behold lagerbeholdning-navnene.
+  }
+  return medlemmer.map((m) => {
+    let text = (m.varenavn ?? "").trim();
+    let formulering = "";
+    const vnr = (m.varenr ?? "").replace(/\D/g, "");
+    let formatted = "";
+    if (vnr) {
+      const hit = meds.find((x) => String(x.farmaloggNumber ?? "").replace(/\D/g, "") === vnr);
+      formatted = hit ? formatPreparatForTemplate(hit) : "";
+      if (formatted) text = formatted;
+      if (hit) formulering = deriveFormuleringBase(hit);
+    }
+    // Ingen katalogtreff: send navnet fra listen, men uten varenummer foran og pakning bakerst.
+    if (!formatted) text = rensVarenavn(text, vnr);
+    // Formulering utledes fra preparatnavnet hvis katalogen ikke ga treff.
+    // Flytende preparat doseres i ml.
+    if (m.erFlytende) formulering = "ml";
+    else if (!formulering) formulering = deriveFormuleringBase({ name: text });
+    return { preparat: text, preparatKey: (m.varenr ?? "").trim() || text, formulering };
+  });
+};
+
 // Samme terskler som før: grønn ≥ 45 dager, gul 10–44, rød < 10 (tom er alltid rød).
 const statusKind = (b: VareBeregning): StatusKind => {
   if (b.beholdning == null || b.dagerIgjen == null) return "mangler";
@@ -441,33 +475,65 @@ const statusTekst = (b: VareBeregning, kind: StatusKind): string => {
   return `${dagTekst(heleDager(d))} igjen`;
 };
 
-const scrollTilKort = (key: string) => {
-  document
-    .getElementById(`kort-${key}`)
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+// Kort form til radene i oversikten. Hele teksten vises når du holder over.
+const statusKort = (b: VareBeregning, kind: StatusKind): string => {
+  if (kind === "mangler") return "Ingen dose";
+  if (kind === "tom") return "Tom";
+  return dagTekst(heleDager(b.dagerIgjen as number));
 };
+
+// Id på et preparat i en gruppe. Brukes når du velger hvilke som skal med i en tekst.
+const medlemId = (b: VareBeregning, m: VareMedlem): string => `${b.key}::${m.varenr || m.varenavn}`;
+
+// Kolonnene i oversikten. Smale vinduer mister først beholdningen (står i detaljene), og på
+// telefonbredde blir hver rad to linjer.
+const RAD_GRID = {
+  display: "grid",
+  alignItems: "center",
+  columnGap: 1.25,
+  px: 1.5,
+  gridTemplateColumns: "100px minmax(0, 1fr) 124px 80px 76px 92px",
+  "@container (max-width: 720px)": {
+    columnGap: 1,
+    gridTemplateColumns: "96px minmax(0, 1fr) 116px 72px 88px",
+    "& [data-celle='beh']": { display: "none" },
+  },
+  "@container (max-width: 540px)": {
+    gridTemplateColumns: "auto minmax(0, 1fr) auto",
+    rowGap: 0.75,
+    "& [data-celle='navn']": { gridColumn: "1 / 3", gridRow: 1 },
+    "& [data-celle='akt']": { gridColumn: 3, gridRow: 1 },
+    "& [data-celle='status']": { gridColumn: 1, gridRow: 2 },
+    "& [data-celle='dose']": { gridColumn: 2, gridRow: 2 },
+    "& [data-celle='dekk']": { gridColumn: 3, gridRow: 2 },
+  },
+} as const;
 
 function StatusPill({
   label,
   kind,
   dark,
+  title,
 }: {
   label: string;
   kind: StatusKind;
   dark: boolean;
+  /** Satt i oversikten, der pillen er tettere og viser kort tekst. */
+  title?: string;
 }) {
   const c = STATUS_FARGER[kind];
   return (
     <Box
       component="span"
+      title={title}
       sx={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 1,
+        gap: title ? 0.75 : 1,
         borderRadius: 999,
-        px: 1.5,
-        py: 0.5,
-        fontSize: 13,
+        px: title ? 1 : 1.5,
+        py: title ? 0.25 : 0.5,
+        fontSize: title ? 12.5 : 13,
         fontWeight: 600,
         whiteSpace: "nowrap",
         color: dark ? c.dark : c.light,
@@ -695,6 +761,8 @@ export default function LagerbeholdningPage() {
     medDato: boolean;
     valgt: string[];
   } | null>(null);
+  // «Lag AI-prompt»: hvilken standardtekst og hvilke preparater dialogen starter med.
+  const [fellesTekst, setFellesTekst] = useState<{ title: string; valgt: string[] } | null>(null);
   const [flereMeny, setFlereMeny] = useState<{ anchor: HTMLElement; key: string } | null>(null);
   // Uttak som er tatt ut av beregningen (id-er). Linjene blir stående i listen og kan gjenopprettes.
   const [fjernede, setFjernede] = useState<ReadonlySet<string>>(
@@ -993,10 +1061,7 @@ export default function LagerbeholdningPage() {
     setAngre({ ids, tekst: `${b.varenavn} er fjernet fra beregningen.` });
   };
 
-  // Åpner en standardtekst (matchet på tittel) med preparat forhåndsutfylt.
-  // Preparatet slås opp på varenummer i samme katalog som preparatsøket i
-  // Standardtekster; faller tilbake på navnet fra lagerbeholdning hvis vnr ikke
-  // finnes i katalogen. `medDato` styrer om måneden fra "dekket til" sendes med
+  // Åpner en standardtekst (matchet på tittel) med preparat forhåndsutfylt. `medDato` styrer om måneden fra "dekket til" sendes med
   // (kun relevant for "Har fått nok til.." som har et DATO-token).
   const openStandardtekst = useCallback(
     async (
@@ -1011,38 +1076,9 @@ export default function LagerbeholdningPage() {
         ? medlemmer
         : [{ varenr: b.varenr ?? "", varenavn: b.varenavn ?? "" }];
 
-      let meds: Awaited<ReturnType<typeof loadMedicationItems>> = [];
-      try {
-        meds = await loadMedicationItems();
-      } catch {
-        // Katalogen kunne ikke lastes – behold lagerbeholdning-navnene.
-      }
-
-      // Slår opp hvert preparat på varenummer (samme katalog som preparatsøket i
-      // Standardtekster) og faller tilbake på navnet fra lagerbeholdning.
-      const preparater = valgte.map((m) => {
-        let text = (m.varenavn ?? "").trim();
-        let formulering = "";
-        const vnr = (m.varenr ?? "").replace(/\D/g, "");
-        let formatted = "";
-        if (vnr) {
-          const hit = meds.find((x) => String(x.farmaloggNumber ?? "").replace(/\D/g, "") === vnr);
-          formatted = hit ? formatPreparatForTemplate(hit) : "";
-          if (formatted) text = formatted;
-          if (hit) formulering = deriveFormuleringBase(hit);
-        }
-        // Ingen katalogtreff: send navnet fra listen, men uten varenummer foran og pakning bakerst.
-        if (!formatted) text = rensVarenavn(text, vnr);
-        // Formulering utledes fra preparatnavnet hvis katalogen ikke ga treff.
-        // Flytende preparat doseres i ml.
-        if (m.erFlytende ?? b.erFlytende) formulering = "ml";
-        else if (!formulering) formulering = deriveFormuleringBase({ name: text });
-        return {
-          preparat: text,
-          preparatKey: (m.varenr ?? "").trim() || text,
-          formulering,
-        };
-      });
+      const preparater = await slaaOppPreparater(
+        valgte.map((m) => ({ ...m, erFlytende: m.erFlytende ?? b.erFlytende })),
+      );
       const [forste, ...ekstra] = preparater;
 
       const payload = {
@@ -1088,7 +1124,7 @@ export default function LagerbeholdningPage() {
           b,
           title: templateTitle,
           medDato,
-          valgt: b.members.map((m) => `${b.key}::${m.varenr || m.varenavn}`),
+          valgt: b.members.map((m) => medlemId(b, m)),
         });
       } else {
         void openStandardtekst(b, templateTitle, medDato);
@@ -1125,8 +1161,20 @@ export default function LagerbeholdningPage() {
   const harInput = input.trim().length > 0;
   const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
-  // Med få legemidler viser kortene det samme som Hurtigoversikten, så oversikten brukes fra tre.
+  // Fra tre legemidler vises de som lave rader i én oversikt, og detaljene åpnes i raden. Færre
+  // vises som åpne kort.
   const visOversikt = visning.length >= 3;
+  // Preparatene som kan stå i en felles tekst: samme grense som for «Svar».
+  const fellesValg = beregninger.flatMap((g) =>
+    statusKind(g) === "gronn" ? g.members.map((m) => ({ g, m, id: medlemId(g, m) })) : [],
+  );
+  const fellesPreparater: FellesPreparat[] = fellesValg.flatMap(({ g, m, id }) =>
+    g.dekketTil ? [{ id, navn: m.varenavn, dekketTil: g.dekketTil }] : [],
+  );
+  const hentFellesNavn = async (): Promise<Record<string, string>> => {
+    const treff = await slaaOppPreparater(fellesValg.map(({ g, m }) => ({ ...m, erFlytende: g.erFlytende })));
+    return Object.fromEntries(fellesValg.map((v, i) => [v.id, treff[i].preparat]));
+  };
   // Enter eller pil ned/opp i et dosefelt hopper til neste/forrige legemiddel, så du kan taste doser
   // nedover uten mus. Legemidler uten dosefelt (varierende dose) hoppes over.
   const hoppTilDose = (
@@ -1158,13 +1206,10 @@ export default function LagerbeholdningPage() {
     }
   }, [harResultat, smal]);
 
-  const kortErApent = (key: string) => kortApen[key] ?? visning.length <= 3;
+  const kortErApent = (key: string) => kortApen[key] ?? !visOversikt;
   const settAlleKort = (apen: boolean) =>
     setKortApen(Object.fromEntries(visning.map((v) => [v.key, apen])));
-  const gaaTilKort = (key: string) => {
-    setKortApen((prev) => ({ ...prev, [key]: true }));
-    window.setTimeout(() => scrollTilKort(key), 250);
-  };
+  const byttKort = (key: string) => setKortApen((prev) => ({ ...prev, [key]: !(prev[key] ?? !visOversikt) }));
 
   const limInnFraUtklippstavle = async () => {
     try {
@@ -1686,214 +1731,69 @@ export default function LagerbeholdningPage() {
                       {visning.every((v) => kortErApent(v.key)) ? "Lukk alle" : "Åpne alle"}
                     </Button>
                   )}
+                  {visning.length > 1 && (
+                    <Tooltip
+                      title={
+                        fellesPreparater.length > 1
+                          ? "Én felles tekst når preparatene er dekket til ulike datoer"
+                          : `Krever minst to preparater med ${HAR_FATT_NOK_MIN_DAGER} dager eller mer`
+                      }
+                    >
+                      <span>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<AutoAwesomeOutlinedIcon />}
+                          disabled={fellesPreparater.length < 2}
+                          onClick={() =>
+                            setFellesTekst({ title: HAR_FATT_NOK_TITLE, valgt: fellesPreparater.map((p) => p.id) })
+                          }
+                          sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px" }}
+                        >
+                          Lag AI-prompt
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  )}
                 </Box>
 
-                {/* Hurtigoversikt: alle legemidler på én linje (fra tre legemidler) */}
+                {/* Fra tre legemidler ligger alle i én ramme, med én lav rad hver. */}
+                <Box
+                  sx={
+                    visOversikt
+                      ? {
+                          border: 1,
+                          borderColor: "divider",
+                          borderRadius: "10px",
+                          overflow: "hidden",
+                          backgroundColor: "background.paper",
+                          containerType: "inline-size",
+                        }
+                      : { display: "contents" }
+                  }
+                >
                 {visOversikt && (
-                <Paper variant="outlined" sx={{ borderRadius: "10px", overflow: "hidden", containerType: "inline-size" }}>
                   <Box
+                    aria-hidden
                     sx={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 1,
-                      px: 2,
-                      pt: 2,
-                      pb: 1.5,
+                      "@container (max-width: 540px)": { display: "none" },
+                      backgroundColor: dark ? alpha("#fff", 0.05) : "#F1F5F5",
                     }}
                   >
-                    <Typography variant="h3" sx={{ m: 0, fontSize: 15, fontWeight: 600 }}>
-                      Hurtigoversikt
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Fyll inn dose direkte her. «Svar» åpner standardtekstene for legemidler med{" "}
-                      {HAR_FATT_NOK_MIN_DAGER} dager eller mer.
-                    </Typography>
+                    <Box sx={{ ...RAD_GRID, py: 0.75, fontSize: 12, fontWeight: 600, color: "text.secondary" }}>
+                      <span>Igjen</span>
+                      <span>Legemiddel</span>
+                      <span>Dose</span>
+                      <Box component="span" data-celle="beh" sx={{ textAlign: "right" }}>
+                        Beholdning
+                      </Box>
+                      <Box component="span" sx={{ textAlign: "right" }}>
+                        Dekket til
+                      </Box>
+                      <span />
+                    </Box>
                   </Box>
-                  <TableContainer>
-                    <Table
-                      size="small"
-                      sx={{
-                        "& td, & th": { fontVariantNumeric: "tabular-nums", px: 1.25, py: 0.75, fontSize: 13 },
-                        "& th": { fontWeight: 600, color: "text.secondary", textTransform: "none", letterSpacing: 0, whiteSpace: "nowrap" },
-                        "& td": { verticalAlign: "middle" },
-                        // Smal oversikt: hvert legemiddel blir en blokk på to–tre linjer i stedet for en
-                        // tabell som må scrolles sideveis (da forsvant navn og status ut til venstre).
-                        "@container (max-width: 640px)": {
-                          display: "block",
-                          "& thead": { display: "none" },
-                          "& tbody": { display: "block" },
-                          "& tbody tr": {
-                            display: "flex",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            columnGap: 2.5,
-                            rowGap: 1,
-                            px: 2,
-                            py: 1.5,
-                            borderTop: 1,
-                            borderColor: "divider",
-                          },
-                          "& td": { display: "block", p: 0, border: 0, textAlign: "left", flex: "none" },
-                          // Navn øverst, så status og knapper, så dose, beholdning og dekning. Radene brytes
-                          // av seg selv når det ikke er plass.
-                          "& td[data-celle='navn']": { order: 1, flex: "1 1 100%", minWidth: 0 },
-                          "& td[data-celle='status']": { order: 2 },
-                          "& td[data-celle='akt']": { order: 3, marginLeft: "auto", textAlign: "right" },
-                          "& td[data-celle='dose']": { order: 4 },
-                          "& td[data-celle='beh']": { order: 5 },
-                          "& td[data-celle='dekk']": { order: 6 },
-                          "& td[data-label]::before": {
-                            content: "attr(data-label)",
-                            display: "block",
-                            fontSize: 11,
-                            color: "text.secondary",
-                          },
-                        },
-                      }}
-                    >
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Status</TableCell>
-                          <TableCell>Legemiddel</TableCell>
-                          <TableCell>Dose</TableCell>
-                          <TableCell align="right">Beholdning</TableCell>
-                          <TableCell align="right">Dekket til</TableCell>
-                          <TableCell padding="checkbox" />
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {visning.map((b) => {
-                          const kind = statusKind(b);
-                          const periode = periodeByVare[b.key] ?? "dag";
-                          const erVar = periode === "varierende";
-                          const kanSvare = kind === "gronn";
-                          return (
-                            <TableRow key={b.key} hover>
-                              <TableCell data-celle="status">
-                                <StatusPill label={statusTekst(b, kind)} kind={kind} dark={dark} />
-                              </TableCell>
-                              <TableCell data-celle="navn">
-                                <Box
-                                  component="a"
-                                  href={`#kort-${b.key}`}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    gaaTilKort(b.key);
-                                  }}
-                                  sx={{ color: "text.primary", fontWeight: 600, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}
-                                >
-                                  {b.varenavn}
-                                </Box>
-                                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                                  {b.merged
-                                    ? `${sammenslaattLabel(b)}${varenrIGruppe(b).length >= 2 ? `: ${varenrIGruppe(b).join(", ")}` : ""}`
-                                    : erVarenr(b.varenr)
-                                      ? `Varenr ${b.varenr}`
-                                      : `${b.antallUttak} uttak`}
-                                </Typography>
-                              </TableCell>
-                              <TableCell data-celle="dose" data-label="Dose">
-                                {erVar ? (
-                                  <Typography variant="body2" color="text.secondary">
-                                    Varierende dose
-                                  </Typography>
-                                ) : (
-                                  <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
-                                    <TextField
-                                      size="small"
-                                      placeholder="Dose"
-                                      value={doseByVare[b.key] ?? ""}
-                                      // Bare tall, maks 100. Ugyldig tasting eller innliming ignoreres.
-                                      onChange={(e) => {
-                                        const verdi = e.target.value;
-                                        if (!doseTabellOk(verdi)) return;
-                                        setDoseByVare((prev) => ({ ...prev, [b.key]: verdi }));
-                                      }}
-                                      inputRef={(el: HTMLInputElement | null) => {
-                                        doseInputRefs.current[b.key] = el;
-                                      }}
-                                      onKeyDown={(e) => hoppTilDose(e, b.key)}
-                                      error={doseUgyldig(doseByVare[b.key])}
-                                      title={
-                                        doseUgyldig(doseByVare[b.key])
-                                          ? "Skriv et tall fra 0 til 100, f.eks. 1, 0,5, 1x3 eller 1-0-1"
-                                          : undefined
-                                      }
-                                      inputProps={{
-                                        inputMode: "decimal",
-                                        maxLength: 9,
-                                        "aria-label": `Dose for ${b.varenavn}`,
-                                      }}
-                                      sx={{
-                                        width: 68,
-                                        "& .MuiOutlinedInput-root": { borderRadius: "6px" },
-                                        "& .MuiOutlinedInput-root.Mui-error fieldset": { borderColor: "error.main" },
-                                        "& input": { py: 0.5, px: 1, fontSize: 13, fontWeight: 600, textAlign: "center" },
-                                        "& input::placeholder": { fontSize: 12, fontWeight: 400, opacity: 0.6 },
-                                      }}
-                                    />
-                                    <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-                                      {doseSuffix(b, periode)}
-                                    </Typography>
-                                  </Box>
-                                )}
-                              </TableCell>
-                              <TableCell align="right" data-celle="beh" data-label="Beholdning">
-                                {b.beholdning != null
-                                  ? `${formatTall(b.beholdning)}${b.enhet ? ` ${b.enhet}` : ""}`
-                                  : "–"}
-                              </TableCell>
-                              <TableCell align="right" data-celle="dekk" data-label="Dekket til">
-                                {b.dekketTil ? formatDato(b.dekketTil) : "–"}
-                              </TableCell>
-                              <TableCell align="right" data-celle="akt" sx={{ whiteSpace: "nowrap" }}>
-                                {kanSvare && (
-                                  <Button
-                                    size="small"
-                                    variant="outlined"
-                                    startIcon={<DescriptionOutlinedIcon />}
-                                    endIcon={<KeyboardArrowDownIcon />}
-                                    onClick={(e) => setSvarMeny({ anchor: e.currentTarget, b })}
-                                    sx={{
-                                      textTransform: "none",
-                                      fontWeight: 600,
-                                      borderRadius: "6px",
-                                      mr: 0.5,
-                                      borderColor: alpha(STATUS_FARGER.gronn.main, 0.5),
-                                      color: dark ? STATUS_FARGER.gronn.dark : STATUS_FARGER.gronn.light,
-                                    }}
-                                  >
-                                    Svar
-                                  </Button>
-                                )}
-                                <Tooltip title="Fjern fra beregningen">
-                                  <IconButton
-                                    size="small"
-                                    aria-label={`Fjern ${b.varenavn} fra beregningen`}
-                                    onClick={() => fjernLegemiddel(b)}
-                                  >
-                                    <DeleteOutlineIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                                <IconButton
-                                  size="small"
-                                  aria-label={`Åpne detaljer for ${b.varenavn}`}
-                                  onClick={() => gaaTilKort(b.key)}
-                                >
-                                  <ChevronRightIcon />
-                                </IconButton>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  </TableContainer>
-                </Paper>
                 )}
-
                 {visning.map((b) => {
                   const key = b.key;
                   const kind = statusKind(b);
@@ -1987,24 +1887,223 @@ export default function LagerbeholdningPage() {
                     b.sisteUttak ? `siste ${formatDato(b.sisteUttak)}` : null,
                   ].filter(Boolean);
 
+                  const apen = kortErApent(key);
+                  const manglerUttak = b.ikkeMed.etterReferanse.length > 0 || b.ikkeMed.utenData > 0;
+                  const slaaSammenOgFjern = (
+                    <>
+                      {kandidater.length > 0 && (
+                        <Tooltip title="Slå sammen med et annet legemiddel, f.eks. samme virkestoff i annen styrke eller fra annen produsent">
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={<CallMergeIcon />}
+                            aria-label={`Slå sammen ${b.varenavn} med et annet legemiddel`}
+                            onClick={(e) => setFlereMeny({ anchor: e.currentTarget, key })}
+                            sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px", height: 36 }}
+                          >
+                            Slå sammen
+                          </Button>
+                        </Tooltip>
+                      )}
+                      <Tooltip title="Fjern fra beregningen">
+                        <IconButton
+                          aria-label={`Fjern ${b.varenavn} fra beregningen`}
+                          onClick={() => fjernLegemiddel(b)}
+                          sx={{ border: 1, borderColor: "divider", borderRadius: "6px", height: 36, width: 36 }}
+                        >
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  );
+
                   return (
                     <Paper
                       key={key}
-                      id={`kort-${key}`}
                       component="section"
                       aria-label={b.varenavn}
                       variant="outlined"
-                      sx={{
-                        p: { xs: 2, md: 3 },
-                        containerType: "inline-size",
-                        borderRadius: "10px",
-                        borderLeft: `4px solid ${accent}`,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 2.5,
-                        scrollMarginTop: 16,
-                      }}
+                      sx={
+                        visOversikt
+                          ? {
+                              containerType: "inline-size",
+                              border: 0,
+                              borderTop: 1,
+                              borderColor: "divider",
+                              borderRadius: 0,
+                              backgroundColor: apen ? alpha(TEAL, dark ? 0.07 : 0.035) : "transparent",
+                            }
+                          : {
+                              p: { xs: 2, md: 3 },
+                              containerType: "inline-size",
+                              borderRadius: "10px",
+                              borderLeft: `4px solid ${accent}`,
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 2.5,
+                            }
+                      }
                     >
+                      {visOversikt ? (
+                        <Box
+                          // Hele raden kan klikkes, utenom knappene og feltet rundt dosen. Tastatur og
+                          // skjermleser bruker knappen med navnet.
+                          onClick={(e) => {
+                            if (!(e.target as HTMLElement).closest("button, [data-celle='dose']")) byttKort(key);
+                          }}
+                          sx={{
+                            ...RAD_GRID,
+                            py: 0.5,
+                            minHeight: 42,
+                            fontSize: 13,
+                            fontVariantNumeric: "tabular-nums",
+                            cursor: "pointer",
+                            "&:hover": { backgroundColor: alpha(TEAL, dark ? 0.1 : 0.05) },
+                          }}
+                        >
+                          <Box data-celle="status">
+                            <StatusPill label={statusKort(b, kind)} title={statusTekst(b, kind)} kind={kind} dark={dark} />
+                          </Box>
+                          <Box data-celle="navn" sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+                            <Box
+                              component="button"
+                              type="button"
+                              aria-expanded={apen}
+                              onClick={() => byttKort(key)}
+                              sx={{
+                                minWidth: 0,
+                                p: 0,
+                                border: 0,
+                                background: "none",
+                                color: "text.primary",
+                                font: "inherit",
+                                fontWeight: 600,
+                                lineHeight: 1.3,
+                                textAlign: "left",
+                                cursor: "pointer",
+                                borderRadius: "4px",
+                                "&:focus-visible": { outline: `2px solid ${TEAL}`, outlineOffset: 2 },
+                              }}
+                            >
+                              {b.varenavn}
+                            </Box>
+                            {b.merged && (
+                              <Tooltip
+                                title={`${sammenslaattLabel(b)}${varenrIGruppe(b).length >= 2 ? `: ${varenrIGruppe(b).join(", ")}` : ""}`}
+                              >
+                                <Chip
+                                  size="small"
+                                  label={varenrIGruppe(b).length >= 2 ? `${varenrIGruppe(b).length} varenr` : "Slått sammen"}
+                                  sx={{ height: 20, flex: "none", fontSize: 11, fontWeight: 600, backgroundColor: alpha(TEAL, dark ? 0.25 : 0.14) }}
+                                />
+                              </Tooltip>
+                            )}
+                            {forslag && (
+                              <Tooltip title="Kan slås sammen med et annet legemiddel. Åpne raden for å se forslaget.">
+                                <CallMergeIcon
+                                  aria-label="Kan slås sammen"
+                                  sx={{ fontSize: 17, flex: "none", color: dark ? "#5FD3C6" : "#0B7F72" }}
+                                />
+                              </Tooltip>
+                            )}
+                            {manglerUttak && (
+                              <Tooltip title={ikkeMedTekst(b)}>
+                                <WarningAmberIcon aria-label={ikkeMedTekst(b)} sx={{ fontSize: 17, flex: "none", color: "#F5A623" }} />
+                              </Tooltip>
+                            )}
+                          </Box>
+                          <Box data-celle="dose" sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, cursor: "default" }}>
+                            {erVarierende ? (
+                              <Box component="span" sx={{ color: "text.secondary" }}>
+                                Varierende dose
+                              </Box>
+                            ) : (
+                              <>
+                                <TextField
+                                  size="small"
+                                  placeholder="Dose"
+                                  value={doseByVare[key] ?? ""}
+                                  // Bare tall, maks 100. Ugyldig tasting eller innliming ignoreres.
+                                  onChange={(e) => {
+                                    const verdi = e.target.value;
+                                    if (!doseTabellOk(verdi)) return;
+                                    setDoseByVare((prev) => ({ ...prev, [key]: verdi }));
+                                  }}
+                                  inputRef={(el: HTMLInputElement | null) => {
+                                    doseInputRefs.current[key] = el;
+                                  }}
+                                  onKeyDown={(e) => hoppTilDose(e, key)}
+                                  error={doseUgyldig(doseByVare[key])}
+                                  title={
+                                    doseUgyldig(doseByVare[key])
+                                      ? "Skriv et tall fra 0 til 100, f.eks. 1, 0,5, 1x3 eller 1-0-1"
+                                      : undefined
+                                  }
+                                  inputProps={{
+                                    inputMode: "decimal",
+                                    maxLength: 9,
+                                    "aria-label": `Dose for ${b.varenavn}`,
+                                  }}
+                                  sx={{
+                                    width: 60,
+                                    flex: "none",
+                                    "& .MuiOutlinedInput-root": { borderRadius: "6px" },
+                                    "& .MuiOutlinedInput-root.Mui-error fieldset": { borderColor: "error.main" },
+                                    "& input": { py: 0.5, px: 0.75, fontSize: 13, fontWeight: 600, textAlign: "center" },
+                                    "& input::placeholder": { fontSize: 12, fontWeight: 400, opacity: 0.6 },
+                                  }}
+                                />
+                                <Box
+                                  component="span"
+                                  title={doseSuffix(b, periode)}
+                                  sx={{ color: "text.secondary", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                                >
+                                  {doseSuffix(b, periode)}
+                                </Box>
+                              </>
+                            )}
+                          </Box>
+                          <Box data-celle="beh" sx={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            {b.beholdning != null ? `${formatTall(b.beholdning)}${b.enhet ? ` ${b.enhet}` : ""}` : "–"}
+                          </Box>
+                          <Box data-celle="dekk" title="Dekket til" sx={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            {b.dekketTil ? formatDato(b.dekketTil) : "–"}
+                          </Box>
+                          <Box data-celle="akt" sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.5 }}>
+                            {kind === "gronn" && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                endIcon={<KeyboardArrowDownIcon />}
+                                aria-label={`Svar til kunde om ${b.varenavn}`}
+                                onClick={(e) => setSvarMeny({ anchor: e.currentTarget, b })}
+                                sx={{
+                                  textTransform: "none",
+                                  fontWeight: 600,
+                                  borderRadius: "6px",
+                                  py: 0.125,
+                                  px: 1,
+                                  minWidth: 0,
+                                  "& .MuiButton-endIcon": { ml: 0.25, mr: -0.5 },
+                                  borderColor: alpha(STATUS_FARGER.gronn.main, 0.5),
+                                  color: dark ? STATUS_FARGER.gronn.dark : STATUS_FARGER.gronn.light,
+                                }}
+                              >
+                                Svar
+                              </Button>
+                            )}
+                            <ExpandMoreIcon
+                              aria-hidden
+                              sx={{
+                                fontSize: 22,
+                                color: "text.secondary",
+                                transition: "transform 0.2s",
+                                transform: apen ? "rotate(180deg)" : "none",
+                              }}
+                            />
+                          </Box>
+                        </Box>
+                      ) : (
                       <Box
                         sx={{
                           display: "flex",
@@ -2078,34 +2177,23 @@ export default function LagerbeholdningPage() {
                             </IconButton>
                           </Tooltip>
                           <StatusPill label={statusTekst(b, kind)} kind={kind} dark={dark} />
-                          {kandidater.length > 0 && (
-                            <Tooltip title="Slå sammen med et annet legemiddel, f.eks. samme virkestoff i annen styrke eller fra annen produsent">
-                              <Button
-                                variant="outlined"
-                                size="small"
-                                startIcon={<CallMergeIcon />}
-                                aria-label={`Slå sammen ${b.varenavn} med et annet legemiddel`}
-                                onClick={(e) => setFlereMeny({ anchor: e.currentTarget, key })}
-                                sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px", height: 36 }}
-                              >
-                                Slå sammen
-                              </Button>
-                            </Tooltip>
-                          )}
-                          <Tooltip title="Fjern fra beregningen">
-                            <IconButton
-                              aria-label={`Fjern ${b.varenavn} fra beregningen`}
-                              onClick={() => fjernLegemiddel(b)}
-                              sx={{ border: 1, borderColor: "divider", borderRadius: "6px", height: 36, width: 36 }}
-                            >
-                              <DeleteOutlineIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                          {slaaSammenOgFjern}
                         </Box>
                       </Box>
+                      )}
 
-                      <Collapse in={kortErApent(key)} timeout="auto">
-                      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
+                      <Collapse in={apen} timeout="auto" unmountOnExit={visOversikt}>
+                      <Box
+                        sx={{ display: "flex", flexDirection: "column", gap: 2.5, ...(visOversikt ? { px: 2, pt: 1, pb: 2.5 } : {}) }}
+                      >
+                      {visOversikt && (
+                        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mb: -1 }}>
+                          <Typography variant="body2" color="text.secondary" sx={{ flex: "1 1 240px", minWidth: 0, fontSize: 13 }}>
+                            {metaDeler.join(" · ")}
+                          </Typography>
+                          {slaaSammenOgFjern}
+                        </Box>
+                      )}
                       {kind === "gronn" && (
                         <Box
                           sx={{
@@ -2237,7 +2325,7 @@ export default function LagerbeholdningPage() {
                         </Box>
                       )}
 
-                      {(b.ikkeMed.etterReferanse.length > 0 || b.ikkeMed.utenData > 0) && (
+                      {manglerUttak && (
                         <Box
                           role="status"
                           sx={{
@@ -2719,6 +2807,12 @@ export default function LagerbeholdningPage() {
                     </Paper>
                   );
                 })}
+                </Box>
+                {visOversikt && (
+                  <Typography variant="caption" color="text.secondary">
+                    Klikk på en rad for utregning og uttak. «Svar» vises ved {HAR_FATT_NOK_MIN_DAGER} dager eller mer.
+                  </Typography>
+                )}
               </>
             )}
           </Box>
@@ -2735,8 +2829,14 @@ export default function LagerbeholdningPage() {
               ]
             : [];
           const alle = grupperValg.flatMap((g) =>
-            g.members.map((m) => ({ g, m, id: `${g.key}::${m.varenr || m.varenavn}` })),
+            g.members.map((m) => ({ g, m, id: medlemId(g, m) })),
           );
+          // Standardteksten har plass til én dato. Er de valgte dekket til ulike måneder, tilbys AI-prompten.
+          const ulikeDatoer =
+            Boolean(v?.medDato) &&
+            new Set(
+              alle.flatMap((x) => (v?.valgt.includes(x.id) && x.g.dekketTil ? [maanedOgAar(x.g.dekketTil)] : [])),
+            ).size > 1;
           return (
             <Dialog open={Boolean(v)} onClose={() => setVelgPreparat(null)} fullWidth maxWidth="xs">
               <DialogTitle sx={{ pb: 0.5 }}>Hvilke preparater skal med i teksten?</DialogTitle>
@@ -2757,7 +2857,7 @@ export default function LagerbeholdningPage() {
                     </Typography>
                     <List disablePadding>
                       {g.members.map((m) => {
-                        const id = `${g.key}::${m.varenr || m.varenavn}`;
+                        const id = medlemId(g, m);
                         const valgt = Boolean(v?.valgt.includes(id));
                         return (
                           <ListItemButton
@@ -2788,6 +2888,27 @@ export default function LagerbeholdningPage() {
                     </List>
                   </Box>
                 ))}
+                {ulikeDatoer && v && (
+                  <Alert
+                    severity="info"
+                    sx={{ mx: 1, mt: 1, alignItems: "center" }}
+                    action={
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => {
+                          setVelgPreparat(null);
+                          setFellesTekst({ title: v.title, valgt: v.valgt });
+                        }}
+                        sx={{ textTransform: "none", fontWeight: 600, whiteSpace: "nowrap" }}
+                      >
+                        Lag AI-prompt
+                      </Button>
+                    }
+                  >
+                    Preparatene er dekket til ulike datoer, men standardteksten har plass til én.
+                  </Alert>
+                )}
               </DialogContent>
               <DialogActions sx={{ px: 2.5, pb: 2 }}>
                 <Button onClick={() => setVelgPreparat(null)} sx={{ textTransform: "none" }}>
@@ -2814,7 +2935,18 @@ export default function LagerbeholdningPage() {
           );
         })()}
 
-        {/* «Svar»-meny fra hurtigoversikten */}
+        {fellesTekst && (
+          <FellesTekstDialog
+            maler={STANDARDTEKSTER}
+            startMal={fellesTekst.title}
+            startValgt={fellesTekst.valgt}
+            preparater={fellesPreparater}
+            hentNavn={hentFellesNavn}
+            onClose={() => setFellesTekst(null)}
+          />
+        )}
+
+        {/* «Svar»-meny fra oversikten */}
         <Menu
           anchorEl={svarMeny?.anchor ?? null}
           open={Boolean(svarMeny)}
