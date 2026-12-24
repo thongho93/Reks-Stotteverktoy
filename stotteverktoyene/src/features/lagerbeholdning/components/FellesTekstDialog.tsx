@@ -185,8 +185,9 @@ export function FellesTekstDialog({
               />
             )}
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-              Prompten har bare preparatnavn, dato og standardteksten. Ikke skriv inn navn eller andre
-              kundeopplysninger i AI-chatten. Kontroller teksten før du sender den.
+              Første gang spør AI-chatten om fornavnet ditt til signaturen (XX). Den husker det til neste
+              gang hvis minne er slått på i chatten. Ikke skriv inn kundens navn eller andre
+              kundeopplysninger. Kontroller teksten før du sender den.
             </Typography>
           </Box>
         </Box>
