@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { PreparatRow } from "../types";
+import { settInnStyrke } from "./styrkeUtenEnhet";
 
 // Produsentnavn slik de står i preparatnavnene. Listen er med vilje streng: å fjerne et ord
 // som hører til produktet ("La Roche Posay", "Apotek 1") er verre enn å la en produsent stå.
@@ -9,13 +10,14 @@ const PRODUCER_NAMES = [
   "medical valley", "medic valley", "medical val", "medic val", "fresenius kabi", "b braun",
   "nordic drugs", "nordic prime", "life medical", "ever pharma", "orion pharma", "leo pharma",
   "air liquide", "natures way", "source naturals", "pure encapsulations", "pure encaps", "cp farm",
-  "1a pharma", "aa pharma", "cd pharma", "gl pharma", "sgs pharma", "sun pharma", "poa pharma",
+  "1a pharma", "aa pharma", "cd pharmaceuticals", "cd pharma", "gl pharma", "sgs pharma", "sun pharma", "poa pharma",
   "essential pharma", "basic pharma", "nippon gases scandinavia", "nippon gases", "american regent", "consilient health",
   "consilient", "apotheke roter ochsen", "allergy research group", "brown & burk", "arrow lab",
   "novo nordisk", "county line", "galenica senese", "gedeon richter", "healthy origins",
   "life extension", "natures one", "smart nutrition", "vital nutrients", "focus care",
   "21st century", "köhler chemie", "natures answer", "aurora medical", "nordic pill",
-  "american health", "alliance pharma",
+  "american health", "alliance pharma", "par pharm", "karo pharma", "karo phar", "cd phar", "apo prod",
+  "farma mondo", "farma mond", "pharma nord", "pha nord", "bausch & lomb", "healthy orig",
   "2c4", "2car4", "2care", "2care4", "abacus", "abboxia", "abcur", "accord", "accordphar", "acis",
   "actavis", "advanz", "aguettant", "alembic", "aliud", "allergan", "altamedics", "alternova",
   "amarox", "amdipharm", "amivas", "amneal", "apotex", "aristo", "aspar", "aurobindo", "aurovitas",
@@ -38,6 +40,10 @@ const PRODUCER_NAMES = [
   "stragen", "streuli", "strides", "syri", "syrimed", "takeda", "teva", "theramex", "thorne",
   "tillomed", "tiofarma", "unimedic", "vantive", "viatris", "vitabalans", "vitacost", "vivanta",
   "wala", "weleda", "west-ward", "winthrop", "wockhardt", "xgx", "xiromed", "zentiva",
+  "accordpharma", "aop", "bbraun", "copyfarm", "euromedic", "farmalogg", "oba", "sanoswiss", "solgar",
+  "unimed", "villerton", "vingmed", "waymade", "weifa", "norfri", "apotektilvirket",
+  // Sykehusapotekenes endosepakninger i PIM («Cymbalta SySk enterokaps 60 mg»)
+  "sysk", "syøk",
 ].map((name) => name.split(" "));
 
 // Forkortelser som også kan være vanlige ord. De regnes bare som produsent når en
@@ -54,7 +60,24 @@ const PRODUCER_ABBREVIATIONS = new Set([
   "windmill", "wock", "zent",
   // Forkortelser som er entydige når en legemiddelform følger etter
   "naf", "farmag", "hosp", "hos", "campus", "bmm", "dak", "agb", "euromed", "eurom", "hospira", "apl",
+  "abz", "ac", "acs", "ahn", "al", "alg", "altern", "as", "aurora", "bio", "bl", "br", "ca", "cam", "camp", "cf", "essential",
+  "eur", "fa", "farl", "farlic", "fm", "fr", "hexa", "kal", "lil", "lineph", "may", "med", "nor", "norf", "or", "para", "pch", "pen", "pf", "pfiz", "phar", "pharm",
+  "sp", "spe", "spec", "specific", "unim", "unime",
 ]);
+
+// Forkortelser som også betyr noe annet foran enkelte former: «br tab» er brusetablett, og
+// «Dekas Essential kaps» er et merkenavn. Disse regnes bare som produsent foran formene som står her.
+const PRODUCER_ONLY_BEFORE: Record<string, RegExp> = {
+  br: /^(?:inf|ahn)/i,
+  med: /^inf/i,
+  essential: /^(?:inj|inf|mikst|stikkpille)/i,
+  hexa: /^tab/i, // ikke «Infanrix Hexa»
+  para: /^(?:inf|inj)/i,
+  pen: /^enterotab/i, // ikke «Metex Pen»
+  pf: /^(?:pu|inf|øyedråper)/i, // ikke «Emthexate PF»
+  life: /^(?:inj|inf|tab|gel|kons)/i, // ikke «Provox Life»
+  nor: /^(?:tab|brusetab|gel)/i,
+};
 
 // Selskapsord som følger med når navnet foran fjernes ("Orifarm Healthcare").
 const PRODUCER_SUFFIXES = new Set([
@@ -62,7 +85,7 @@ const PRODUCER_SUFFIXES = new Set([
 ]);
 
 const DOSAGE_FORM_AFTER_PRODUCER =
-  /^(?:tab|tabl|tablett|etab|enttab|enterotab|enterokaps?|depottab|deptab|depkaps?|depotkaps?|dep|depot|smeltetab|brusetab|brustab|tyggetab|tytab|sugetab|vagtab|kaps|kapsel|inj|injsu|inf|infsu|infko|infkons?|infkoinj|mikst|inh|inhpu|inhpulv|inhaer|øyedr|øredr|depotpl|stikkpil|stikkp|supp|nesespr|pulv|kons|disperg|p t|entkaps|infk|infinj|miks|nesespray|nespr|øyed|krem|salve|lin|gran|subst|subs|su|pl|plast|tytab|tyggegum|disp)(?!\p{L})/iu;
+  /^(?:tab|tabl|tablett|etab|enttab|enterotab|enterokaps?|depottab|deptab|depkaps?|depotkaps?|dep|depot|smeltetab|brusetab|brustab|tyggetab|tytab|sugetab|vagtab|kaps|kapsel|inj|injsu|inf|infsu|infko|infkons?|infkoinj|mikst|inh|inhpu|inhpulv|inhaer|øyedr|øredr|depotpl|stikkpil|stikkp|supp|nesespr|pulv|kons|disperg|p t|entkaps|infk|infinj|miks|nesespray|nespr|øyed|krem|salve|lin|gran|subst|subs|su|pl|plast|tytab|tyggegum|disp|liniment|stikkpille|sirup|dråper|mik|pu|infinhinjs|infsub|injsub|impl|implan|implantat|øyesalve|øyedråper|øredråper|enterogran|tyggtab|tygtab|smeltab|sublingvaltab|dtab|detab|depotab|dkap|dkaps|munnvann|medisinert|medisin|plaster|påflekk|påfl|tyggegum|tygg|kjede|kon|nesedr|emul)(?!\p{L})/iu;
 
 const DOSAGE_FORM_TOKENS = new Set(
   [
@@ -77,7 +100,6 @@ const DOSAGE_FORM_TOKENS = new Set(
     "retardtablett",
     "smeltetab",
     "smeltetablett",
-    "depot",
     "susp",
     "inj",
     "inf",
@@ -103,7 +125,7 @@ const DOSAGE_FORM_TOKENS = new Set(
 // "10000 IE/8000 IE/600 IE". Kuttes kjeden, mister kombinasjonspreparater virkestoff.
 const STRENGTH_UNIT = [
   "mg alfa-TE", "mg I(?=\\/)", "mgI", "mg", "mikrogram", "mikrog", "mcg", "µg", "ug", "ng", "g",
-  "mmol", "ml", "mikroliter", "MBq", "kBq", "GBq", "MIE", "mill\\.? ?I?E", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "E",
+  "mmol", "ml", "mikroliter", "MBq", "kBq", "GBq", "MIE", "mill\\.? ?I?E", "IE", "iu", "i\\.e\\.", "ELISA +[EU]", "CCID50", "AgE", "10E9 bakterier", "U(?=\\/)", "mrd(?=\\/)", "SQ-E", "HEP", "RI(?=\\/|,|$)", "IC(?=\\/)", "U(?= \\d+$)", "E",
   "%(?: ?(?:w\\/v|v\\/v|w\\/w))?",
 ].join("|");
 // Tusenskille ("12 500 IE") bare rett foran en enhet, så "4mg/100 100" ikke slås sammen.
@@ -131,14 +153,20 @@ const TRAILING_PACK = "(?:\\s+\\d+(?:[.,]\\d+)?(?:\\s*x\\s*\\d+(?:[.,]\\d+)?)*(?
 // Teksten kuttes ved disse legemiddelformene. Det som står foran formen er navnet.
 const FORM_WORDS = [
   "tab", "tablett", "tabl", "enterotab", "enterotablett", "depottab", "smeltetab", "smeltetablett",
-  "kaps", "kapsel", "inj", "mikst", "inh", "aerosol", "pulv", "plaster", "spray", "oppl", "susp",
+  "kaps", "kapsel", "inj", "inh", "aerosol", "pulv", "oppl", "susp",
   "granulat", "drasj", "supp", "mikrog", "mikrogram", "brusepulv", "emul",
   // «kons» er konsentrat, men «u/kons» betyr uten konserveringsmiddel og skal bli stående.
   "(?<!u\\/)kons",
+  // Lange formbeskrivelser: «pulver til konsentrat til injeksjonsvæske», «prep sett til radioaktive legemidler»
+  "(?:pulver|konsentrat|væske|enterogran|depotgran|gran|pu) til", "lyofil", "prep sett", "mikst i",
+  // Forkortede injeksjoner og infusjoner i PIM
+  "inf(?:k|ko|kon|kons|su|sub|inj|koinj|inhinjs)", "inj(?:su|sub)",
 ].join("|");
+// Former som hjelper leseren å kjenne igjen varen. Uten styrke blir de stående («Scheriproct stikkpille»).
+const FORM_WORDS_WITH_STRENGTH = `${FORM_WORDS}|mikst|plaster|spray|\\+(?:krem|kr|salve)`;
 
 // Enheter som kan stå klistret til tallet i PIM-navn uten eget styrkefelt ("7,5mg", "75mcg").
-const GLUED_UNITS = "mg|g|µg|ug|mcg|mikrog|mikrogram|ng|mmol|ml|IE|iu|MBq|kBq|GBq|mikroliter";
+const GLUED_UNITS = "MIE|HEP|U|mg|g|µg|ug|mcg|mikrog|mikrogram|ng|mmol|ml|IE|iu|MBq|kBq|GBq|mikroliter";
 
 /**
  * Samme skrivemåte på styrken uansett kilde: «7,5mg» blir «7,5 mg», «75 mikrog» og «75mikrog» blir «75 mcg»
@@ -149,7 +177,11 @@ function normalizeStrengthText(value: string): string {
     .replace(new RegExp(`(\\d)(?=(?:${GLUED_UNITS})(?![\\p{L}\\p{N}]))`, "giu"), "$1 ")
     .replace(/(?<![\p{L}\p{N}])mikrog(?:ram)?(?![\p{L}\p{N}])/giu, "mcg")
     .replace(/\/(\d+)\s*t(?![\p{L}\p{N}])/giu, "/$1 timer")
-    .replace(/\/t(?![\p{L}\p{N}])/giu, "/time");
+    .replace(/\/t(?![\p{L}\p{N}])/giu, "/time")
+    .replace(/\/spr?(?![\p{L}\p{N}])/giu, "/sprøyte")
+    .replace(/(mg\/\d+)$/, "$1 ml") // «4mg/100 100»: PIM utelater «ml»
+    // «0,1 % w/w» sier ikke leseren mer enn «0,1 %».
+    .replace(/(%) ?(?:w\/v|v\/v|w\/w)/gi, "$1");
 }
 
 function findStrength(nfs: string): string {
@@ -173,46 +205,115 @@ function findStrength(nfs: string): string {
   const percent = chains.find(
     (m) =>
       new RegExp(`^${TRAILING_PACK}(?:,\\s|$)`, "iu").test(nfs.slice(m.index + m[0].length)) ||
-      new RegExp(`\\b(?:${FORM_WORDS})\\b`, "i").test(nfs.slice(0, m.index)),
+      new RegExp(`\\b(?:${FORM_WORDS_WITH_STRENGTH})\\b`, "i").test(nfs.slice(0, m.index)) ||
+      /(?<!\p{L})(?:øye|øre|nese)dråper(?!\p{L})/iu.test(nfs.slice(0, m.index)),
   );
   return percent?.[0] ?? "";
 }
 
-// Legemiddelformer som kan bli stående i navnet når teksten kuttes ved «tab», «kaps» osv.
-// («Fluoxetin disperg», «Bactroban krem»). Standardteksten skal bare ha navn og styrke, så de
-// tas bort når preparatet har en styrke. Ord som kan være en del av et merkenavn (retard,
-// depot, forte, xr) røres ikke.
-const EXTRA_FORM_WORDS = [
-  "disperg", "dispergerbar(?:e)?", "tyggetab", "tyggetabletter?", "brusetab", "sugetab", "sublingvaltab",
-  "sublingvalspray", "munnspray", "vag", "vagtab", "vagitorie", "stikkpille", "stikkpiller",
-  "øyedr", "øredr", "nesedr", "krem", "salve", "øyesalve", "gel", "øyegel", "oralgel", "sirup",
-  "liniment", "sjampo", "munnvann", "tyggegummi", "oralpasta", "implantat", "innlegg", "lyofil",
-  "depotplaster", "depotinj", "depotøyedr", "depotgranulat", "enterogran", "medisinpellet",
-  "væske", "påflekkingsvæske", "rektalvæske", "skyllevæske", "påhellingsvæske", "dentalvæske",
-  "peritonealdialysevæske", "gran til enteromikst",
-  // Forkortelser fra PIM-navn («Metoprolol deptab 50mg», «Omeprazol entkaps 20mg»)
-  "(?:enterogran|depgran|gran)(?: (?:t|i)(?: miks?t?| kaps)?)?", "kons t(?:il)? miks?t?", "pu\\+væ(?: t)?", "pu(?: t)?", "inf\\/injsu", "øye-\\/øredr", "miks\\/rektalvæske?", "dråp", "deptab", "enttab", "entkaps", "tytab",
-  "kap", "kapsler", "tabletter", "dep", "ent", "lin", "miks", "subst", "subs", "su", "pl",
-  "plast", "depotpl", "infkon", "infkons", "infko", "infk", "infsu", "infinj", "injsu", "inhpu",
-  "inhpulv", "inhaer", "nespr", "nesespr", "øyed", "endos", "disp", "stikkpil", "stikkp",
+// Forkortelser i PIM som skrives helt ut før navnet leses. Bindestrek og skråstrek regnes med som del av
+// ordet, så «pl-48», «gel-forming» og «inf/inj» ikke klippes i to.
+const asWord = (pattern: string) => new RegExp(`(?<![\\p{L}\\p{N}/-])(?:${pattern})(?![\\p{L}\\p{N}/-])`, "giu");
+const FORM_ABBREVIATIONS: Array<[RegExp, string]> = [
+  [asWord("nesespr|nespr"), "nesespray"],
+  [asWord("dep(?= mite)"), "Depot"], // «Sinemet Dep Mite»
+  [asWord("br tab"), "brusetab"],
+  [asWord("ent tab"), "enterotab"],
+  [asWord("sm tab"), "smeltetab"],
+  [asWord("subl tab"), "sublingvaltab"],
+  [asWord("vag krem"), "vaginalkrem"],
+  [asWord("vag gel"), "vaginalgel"],
+  [asWord("(?<=\\S )lin(?: emulsjon)?"), "liniment"],
+  [asWord("øyedr|øyed|øye(?= [\\d,]+ mg\\/ml)"), "øyedråper"],
+  [asWord("øredr"), "øredråper"],
+  [asWord("nesedr"), "nesedråper"],
+  [asWord("stikkpil|stikkp"), "stikkpille"],
+  [asWord("pumik"), "pulv til mikst"],
+  // «mg/sp» er per sprøyte, men per spray når det er en munnspray
+  [/(?<=(?:munnspr|spray).*)\/spr?(?![\p{L}\p{N}])/giu, "/spray"],
+  [/(?<=nesespray.*)\/d(?![\p{L}\p{N}])/giu, "/dose"],
+  [/ \d+ tabl$/iu, " tabl"], // «Priorin 180 tabl»: pakningen står foran formen
+];
+const writeOutForms = (text: string) =>
+  FORM_ABBREVIATIONS.reduce((out, [pattern, form]) => out.replace(pattern, form), text);
+
+// Tabletter og kapsler tas alltid bort. De sier lite om hvilken vare det er («Idoform tyggetab»).
+const TABLET_WORDS = [
+  "tyggetab\\/disperg", "disperg", "dispergerbar(?:e)?", "depottyggetab", "tyggetab", "tyggtab", "tygtab", "tytab",
+  "tyggetabletter?", "brusetab", "brusetabletter?", "brustab", "sugetab", "sugetabletter?", "klebetab", "smeltetab",
+  "smeltab", "sublingvaltab", "vagtab", "deptab", "depotab", "detab", "dtab", "enttab", "etab", "entdeptab",
+  "(?:\\d+ )?(?:tabletter|kapsler)", "kap", "entkaps", "enterokap", "depkaps?", "dkaps?", "depotkap",
 ].join("|");
-// Bindestrek og skråstrek regnes med som del av ordet, så «pl-48», «gel-forming» og «inf/inj»
-// ikke klippes i to.
-const EXTRA_FORM_RE = new RegExp(`(?<![\\p{L}\\p{N}/-])(?:${EXTRA_FORM_WORDS})(?![\\p{L}\\p{N}/-])`, "giu");
+
+// Legemiddelformer som kan bli stående i navnet når teksten kuttes ved «tab», «kaps» osv. Standardteksten
+// skal bare ha navn og styrke, så de tas bort når preparatet har en styrke. Ord som kan være en del av
+// et merkenavn (retard, depot, forte, xr) røres ikke. Krem, salve, gel, liniment, skum og sjampo er med
+// vilje utelatt: samme navn finnes ofte som både krem og salve, så de skrives «Locoid krem 0,1 %».
+const EXTRA_FORM_WORDS = [
+  TABLET_WORDS,
+  "sublingvalspray", "sublingvalfilm", "munnspray", "transdermalspray", "vag", "vagitorie", "stikkpiller?", "kjede til impl",
+  "øyedråper", "øredråper", "nesedråper", "øye-\\/øredr", "øre\\/øye\\/nesedråper", "nesedr\\/munnvann", "øyelamell", "sirup",
+  "munnvann", "munnskyllevæske", "(?:medisinsk )?(?:tyggegum(?:mi)?|ty gum|tygg)", "bukkaltab", "bukkalfilm", "munnsmeltende film", "munnspr", "oralpasta", "implantat", "implan", "impl", "innlegg",
+  "depotplaster", "depotplast", "(?:påflekk|påfl|påhell)(?: væ)?", "depotinj", "depotøyedr", "depotgranulat", "enterogran", "medisinpellet", "medisinert", "intramam",
+  "væske", "påflekkingsvæske", "rektalvæske", "skyllevæske", "blæreskyllevæske", "påhellingsvæske", "dentalvæske",
+  "peritonealdialysevæske", "bikubeoppl", "transdermaloppl", "gran til enteromikst",
+  // Forkortelser fra PIM-navn («Metoprolol deptab 50mg», «Omeprazol entkaps 20mg»)
+  "(?:enterogran|depgran|gran)(?: (?:t|i)(?: miks?t?| kaps)?)?", "kons t(?:il)? miks?t?", "pu\\+væ(?: t(?: liniment)?)?", "pu(?: t)?", "p t",
+  "inf\\/injsu", "miks\\/rektalvæske?", "dråp", "dep", "ent", "miks?", "subst", "subs", "su", "pl",
+  "plast", "depotpl", "infkon", "infkons", "infko", "infkoinj", "infk", "infsu", "infsub", "infinj", "infinhinjs", "injsu", "injsub",
+  "inhpu", "inhpulv", "inhaer", "endos", "disp", "kon",
+].join("|");
+const ANIMAL = "(?:hund|katt|storfe|kalv|gris|svin|hest|ponni|sau|geit|ilder|kanin|kylling|kalkun|høns|due|fisk|prydfugl|reptil)";
+const ANIMALS = `${ANIMAL}(?:(?:, ?|&| og )${ANIMAL})*`;
+// Smak og dyreart som følger rett etter formen («tyggetab med appelsinsmak», «tyggetab hund»), tas med ut.
+const EXTRA_FORM_RE = new RegExp(
+  `${asWord(EXTRA_FORM_WORDS).source}(?: med \\S*smak| (?:til )?${ANIMALS}(?![\\p{L}/,-]))*`,
+  "giu",
+);
+const TABLET_RE = new RegExp(`(?<=\\S )${asWord(TABLET_WORDS).source}`, "giu");
+// Dyreart og smak sist i navnet («Isaderm vet gel hund», «Daktarin oralgel med appelsinsmak»)
+const TRAILING_ANIMALS_RE = new RegExp(` (?:til )?${ANIMALS}$`, "iu");
+const TRAILING_FLAVOUR_RE = / med \S*smak$/iu;
+const SKIN_FORM = "krem|salve|gel|liniment|sjampo";
+// «Divigel gel» og «Sinkliniment liniment»: formen står allerede i navnet.
+const REPEATED_SKIN_FORM_RE = new RegExp(`(\\p{L}{2,}(${SKIN_FORM}))\\s+\\2(?!\\p{L})`, "giu");
+const ENDS_IN_VET_OR_GEL_RE = new RegExp(`(?:(?<!\\p{L})vet\\.?(?: .*)?|(?:${SKIN_FORM}))$`, "iu");
 
 function stripExtraFormWords(name: string): string {
-  const stripped = name.replace(EXTRA_FORM_RE, " ").replace(/\s+/g, " ").trim();
-  return stripped || name;
+  const stripped = name
+    .replace(EXTRA_FORM_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(TRAILING_FLAVOUR_RE, "")
+    .replace(REPEATED_SKIN_FORM_RE, "$1");
+  const withoutAnimals = stripped.replace(TRAILING_ANIMALS_RE, "");
+  return (ENDS_IN_VET_OR_GEL_RE.test(withoutAnimals) ? withoutAnimals : stripped) || name;
 }
 
-function stripDosageFormFromName(name: string): string {
+// Uten styrke: bare tabletter og kapsler tas bort, resten av formen skrives ut.
+function formatNameWithoutStrength(name: string): string {
+  return name
+    .replace(TABLET_RE, " ")
+    .replace(/(?<=\S )miks?t(?!\p{L})/giu, "mikstur")
+    .replace(/(?<=\S )dråp(?!\p{L})/giu, "dråper")
+    .replace(REPEATED_SKIN_FORM_RE, "$1")
+    .replace(/(?<=\p{L}) \d+\+\d+\s*$/u, "") // pakning: «plaster 5+5»
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Disse blir stående når preparatet ikke har noen styrke («Infludo dråper»).
+const KEPT_WITHOUT_STRENGTH = new Set(["spray", "dråper", "dr"]);
+
+function stripDosageFormFromName(name: string, hasStrength: boolean): string {
   const tokens = name.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
 
   if (tokens.length === 0) return "";
 
-  const kept = tokens.filter((t) => {
+  const kept = tokens.filter((t, i) => {
+    if (i === 0) return true; // «Dr Greve», «Spray …»: første ord er en del av navnet
     const key = t.replace(/[()\[\]{},.;:&]+/g, "").toLowerCase();
-    return !DOSAGE_FORM_TOKENS.has(key);
+    return !DOSAGE_FORM_TOKENS.has(key) || (!hasStrength && KEPT_WITHOUT_STRENGTH.has(key));
   });
 
   return kept.join(" ").replace(/\s+/g, " ").trim() || name.trim();
@@ -239,7 +340,10 @@ function applyProducerChoice(text: string, includeProducer: boolean): string {
     PRODUCER_NAMES.find((words) => words.every((word, n) => keys[i + n] === word))?.length ?? 0;
 
   const isAbbreviationAt = (i: number): boolean => {
-    if (!PRODUCER_ABBREVIATIONS.has(keys[i])) return false;
+    // «sa» med små bokstaver er en produsent, «SA» er sykehusapotekenes egne preparater og blir stående.
+    if (!PRODUCER_ABBREVIATIONS.has(keys[i]) && tokens[i] !== "sa") return false;
+    const onlyBefore = PRODUCER_ONLY_BEFORE[keys[i]];
+    if (onlyBefore) return onlyBefore.test(keys[i + 1] ?? "");
     // Det kan stå flere produsenter etter hverandre ("brau ori inf").
     const between = BETWEEN_PRODUCER_AND_FORM.has(keys[i + 1]) || COMPANY_FORM.test(tokens[i + 1] ?? "");
     const next = i + (between ? 2 : 1);
@@ -313,37 +417,69 @@ export function formatPreparatRowText(
 // lite og gjør teksten tung å lese, så preparatet står bare med merkenavnet i standardteksten.
 const KUN_MERKENAVN = ["Grazax", "Itulazax", "Acarizax"];
 
-export function formatPreparatForTemplate(
-  med: {
-    varenavn: string | null;
-    // Sources differ; support both spellings.
-    navnForStyrke?: string | null;
-    navnFormStyrke?: string | null;
-  },
-  // Produsenten tas med slik den står i preparatnavnet; FEST sitt juridiske navn brukes ikke.
-  opts: { includeManufacturer?: boolean } = {},
-): string {
-  const merkenavn = KUN_MERKENAVN.find((navn) =>
-    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.navnFormStyrke ?? med.navnForStyrke ?? med.varenavn ?? "").trim()) ||
-    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.varenavn ?? "").trim()),
-  );
-  if (merkenavn) return merkenavn;
+type PreparatNavn = {
+  varenavn: string | null;
+  // Sources differ; support both spellings.
+  navnForStyrke?: string | null;
+  navnFormStyrke?: string | null;
+  farmaloggNumber?: string | null;
+};
 
-  const normalizeStrengthComparable = (value: string) =>
-    value
-      .toLowerCase()
-      .replace(/\b(mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\.e\.|mmol|ml|e)\b/g, "")
-      .replace(/\s+/g, "")
-      .replace(/\s*\/\s*/g, "/")
-      .trim();
+const NESESPRAY_RE = /(?<![\p{L}\p{N}])nesespray(?![\p{L}\p{N}])/iu;
 
+// Nesesprayene i katalogen, og svarene harFlereStyrker allerede har funnet.
+let nesesprayer: { tekst: string; med: PreparatNavn }[] = [];
+const flereStyrkerCache = new Map<string, boolean>();
+
+/** Katalogen meldes inn når den er lastet, slik at nesesprayer med flere styrker kan stå med styrke. */
+export function setNesesprayKatalog(meds: PreparatNavn[]) {
+  nesesprayer = [];
+  flereStyrkerCache.clear();
+  for (const med of meds) {
+    const tekst = (med.navnForStyrke ?? med.navnFormStyrke ?? med.varenavn ?? "").toLowerCase();
+    if (/nesespr|nespr/.test(tekst)) nesesprayer.push({ tekst, med });
+  }
+}
+
+/**
+ * Finnes nesesprayen i flere styrker? Merket («Imigran» og «Imigran Juvenil») og måten styrken er oppgitt på
+ * må være like. Da sammenlignes ikke 2 mg/ml med 200 mcg/dose, og Otrivin Comp holdes utenfor Otrivin.
+ */
+function harFlereStyrker(name: string, strengthText: string): boolean {
+  if (!strengthText) return false;
+  const merke = name.split(" ")[0].toLowerCase();
+  const enhet = (styrke: string) => styrke.replace(/\d+(?:[.,]\d+)?/g, "#");
+  const key = `${merke} ${enhet(strengthText)}`;
+
+  let svar = flereStyrkerCache.get(key);
+  if (svar === undefined) {
+    svar = nesesprayer.some(({ tekst, med }) => {
+      if (!tekst.startsWith(merke)) return false;
+      const annen = readNameAndStrength(med, false);
+      return (
+        NESESPRAY_RE.test(annen.name) &&
+        annen.name.split(" ")[0].toLowerCase() === merke &&
+        enhet(annen.strengthText) === enhet(strengthText) &&
+        annen.strengthText !== strengthText
+      );
+    });
+    flereStyrkerCache.set(key, svar);
+  }
+  return svar;
+}
+
+/** Leser navn og styrke ut av katalogteksten. Styrken er tom når den ikke finnes eller ikke hjelper leseren. */
+function readNameAndStrength(med: PreparatNavn, includeProducer: boolean) {
   const nfsRaw = (med.navnForStyrke ?? med.navnFormStyrke ?? "").trim();
-  const nfs = nfsRaw
-    .replace(/\s+/g, " ")
+  const nfs = writeOutForms(settInnStyrke(nfsRaw.replace(/\s+/g, " "), med.farmaloggNumber))
     .replace(/(\d) ?(?:gram|gr\.)(?!\p{L})/giu, "$1 g") // "70 gr." er vekt, ikke «grå»
     .trim();
 
-  const picked = findStrength(nfs);
+  const readStrength = findStrength(nfs);
+  // Startpakninger med allergener lister hver flaske («10 RI/ml/10 RI/ml/300 RI/ml»). Hver styrke tas med én
+  // gang, og er det flere enn to, hjelper listen ikke leseren.
+  const flasker = /(?:RI|IC|SQ-E)\/ml/.test(readStrength) ? [...new Set(readStrength.split(/(?<=\/ml)\//))] : [];
+  const picked = flasker.length > 2 ? "" : readStrength;
 
   const strength = picked
     .replace(/\s*\/\s*/g, "/")
@@ -351,12 +487,11 @@ export function formatPreparatForTemplate(
     .replace(/%(?=\p{L})/gu, "% ")
     .replace(/\s+/g, " ")
     .trim();
-  const strengthText = normalizeStrengthText(strength);
+  const strengthText = normalizeStrengthText(flasker.length ? flasker.join("/") : strength);
 
   // Only treat comma as a field separator when it is followed by whitespace (", ").
   // This avoids cutting decimal commas like "0,1mg/ml" or "2,5".
   const nameAndForm = nfs.replace(/,\s+.*$/, "").trim();
-  const includeProducer = opts.includeManufacturer ?? false;
   const head = applyProducerChoice(nameAndForm, includeProducer);
 
   // Styrken fjernes før teksten kuttes ved legemiddelformen, ellers kan kuttet dele den i to
@@ -375,13 +510,19 @@ export function formatPreparatForTemplate(
   }
 
   // Skråstrek-former deles ikke i to: "inf/inj" og "t/inj" kuttes i sin helhet.
-  const formStart = new RegExp(`(?:\\binf(?: ?kon)? ?)?(?:\\S*\\/)?\\b(?:${FORM_WORDS})\\b`, "i");
+  const formWords = picked ? FORM_WORDS_WITH_STRENGTH : FORM_WORDS;
+  const formStart = new RegExp(`(?:\\binf(?: ?kon)? ?)?(?:\\S*\\/)?\\b(?:${formWords})\\b`, "i");
   const beforeForm = headWithoutStrength.split(formStart)[0]?.trim() ?? "";
   const nameFromNfs = beforeForm.replace(/\s+/g, " ").trim();
 
-  const varenavn = (med.varenavn ?? "").trim();
+  const varenavn = writeOutForms((med.varenavn ?? "").trim());
   const fallbackName = applyProducerChoice(varenavn, includeProducer);
   let rawName = nameFromNfs || fallbackName;
+
+  // Er teksten kuttet ved en legemiddelform, står pakningen etter formen. Et tall foran formen er da en
+  // del av navnet («Prevenar 13 inj») og skal ikke ryddes bort som pakning. Har preparatet styrke, tas
+  // tallet likevel ut: «Mercilon 28 150 mcg/20 mcg» kan leses som 28 150 mcg.
+  const keepTrailingNumber = !picked && Boolean(nameFromNfs) && nameFromNfs.length < headWithoutStrength.replace(/\s+/g, " ").trim().length;
 
   // Drop trailing pack-size tokens that often appear at the end of PIM/HV names.
   // Handles "... 24 24 stk." (Norwegian pack-size format) and plain trailing numbers like "... 120".
@@ -397,20 +538,46 @@ export function formatPreparatForTemplate(
         : /(?<=\s)\d+x\d+(?:[.,]\d+)?(?=\s|$)(?!\s*(?:cm|mm|m|g|ml|l)(?![\p{L}\p{N}]))/giu,
       " ",
     )
+    // «3x30x1» er pakning når preparatet har styrke. Uten styrke er det gjerne mål («madrasstrekk 75x160x20»).
+    .replace(picked ? /(?<=\s)\d+(?:x\d+){2,}(?:,\d+)?(?=\s|$)/giu : /(?!)/, " ")
     .replace(/\s+\d+\s*(?:doser?|stk\.?)\s*$/gi, " ")            // "120 doser", "60 stk"
     .replace(/(?:\s+\d+)+\s*stk\.?\s*$/gi, " ")  // "24 24 stk." / "24stk"
-    .replace(/(?:\s+\d+){2,}\s*$/g, " ")           // "24 24" (two+ consecutive pack-count numbers)
-    .replace(/\s+\d+(?:[.,]\d+)?\s*$/g, " ")       // single trailing number or decimal
+    .replace(keepTrailingNumber ? /(?!)/ : /(?:\s+\d+){2,}\s*$/g, " ") // "24 24" (two+ consecutive pack-count numbers)
+    .replace(keepTrailingNumber ? /(?!)/ : /\s+\d+(?:[.,]\d+)?\s*$/g, " ") // single trailing number or decimal
     .replace(/\s+/g, " ")
     .trim();
 
   // Strip dosage-form tokens (enterotab/depottab/smeltetab etc.)
   const withoutPlaceholder = rawName.replaceAll(REMOVED_PRODUCER, " ").replace(/\s+/g, " ").trim();
-  const name = withoutPlaceholder ? stripDosageFormFromName(withoutPlaceholder) : "";
+  const name = withoutPlaceholder ? stripDosageFormFromName(withoutPlaceholder, Boolean(picked)) : "";
 
-  // Nesespray står uten styrke i standardteksten («Avamys nesespray»). Styrken sier brukeren
-  // lite, og navnet blir tungt å lese.
-  if (name && /(?<![\p{L}\p{N}])nesespray(?![\p{L}\p{N}])/iu.test(name)) return name;
+  return { nfs, name, strength, strengthText };
+}
+
+export function formatPreparatForTemplate(
+  med: PreparatNavn,
+  // Produsenten tas med slik den står i preparatnavnet; FEST sitt juridiske navn brukes ikke.
+  opts: { includeManufacturer?: boolean } = {},
+): string {
+  const merkenavn = KUN_MERKENAVN.find((navn) =>
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.navnFormStyrke ?? med.navnForStyrke ?? med.varenavn ?? "").trim()) ||
+    new RegExp(`^${navn}(?![\\p{L}\\p{N}])`, "iu").test((med.varenavn ?? "").trim()),
+  );
+  if (merkenavn) return merkenavn;
+
+  const { nfs, name, strength, strengthText } = readNameAndStrength(med, opts.includeManufacturer ?? false);
+
+  // Nesespray står uten styrke i standardteksten («Avamys nesespray»), siden styrken sier brukeren lite.
+  // Finnes den i flere styrker, må styrken med («Instanyl nesespray 100 mcg/dose»).
+  if (name && NESESPRAY_RE.test(name) && !harFlereStyrker(name, strengthText)) return name;
+
+  const normalizeStrengthComparable = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/\b(mg|g|µg|mcg|ug|mikrog|mikrogram|iu|ie|i\.e\.|mmol|ml|e)\b/g, "")
+      .replace(/\s+/g, "")
+      .replace(/\s*\/\s*/g, "/")
+      .trim();
 
   if (name && strength) {
     // Bare navn og styrke: legemiddelformen som ble igjen i navnet fjernes.
@@ -439,7 +606,7 @@ export function formatPreparatForTemplate(
     return result.replace(/\s+/g, " ").trim();
   }
 
-  if (name) return name;
+  if (name) return formatNameWithoutStrength(name);
   return nfs || "";
 }
 
