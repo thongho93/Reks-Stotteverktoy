@@ -52,6 +52,8 @@ const PRODUCER_ABBREVIATIONS = new Set([
   "orio", "pai", "quinn", "ratio", "recip", "reddy", "ria", "rising", "rovi", "san", "sand",
   "serb", "siga", "specif", "str", "sun", "tev", "tiof", "viat", "vil", "vill", "viller",
   "windmill", "wock", "zent",
+  // Forkortelser som er entydige når en legemiddelform følger etter
+  "naf", "farmag", "hosp", "hos", "campus", "bmm", "dak", "agb", "euromed", "eurom", "hospira", "apl",
 ]);
 
 // Selskapsord som følger med når navnet foran fjernes ("Orifarm Healthcare").
@@ -60,7 +62,7 @@ const PRODUCER_SUFFIXES = new Set([
 ]);
 
 const DOSAGE_FORM_AFTER_PRODUCER =
-  /^(?:tab|tabl|tablett|etab|enttab|enterotab|enterokaps?|depottab|deptab|depkaps?|depotkaps?|dep|depot|smeltetab|brusetab|brustab|tyggetab|tytab|sugetab|vagtab|kaps|kapsel|inj|injsu|inf|infsu|infko|infkons?|infkoinj|mikst|inh|inhpu|inhpulv|inhaer|øyedr|øredr|depotpl|stikkpil|stikkp|supp|nesespr|pulv|kons|disperg|p t)(?!\p{L})/iu;
+  /^(?:tab|tabl|tablett|etab|enttab|enterotab|enterokaps?|depottab|deptab|depkaps?|depotkaps?|dep|depot|smeltetab|brusetab|brustab|tyggetab|tytab|sugetab|vagtab|kaps|kapsel|inj|injsu|inf|infsu|infko|infkons?|infkoinj|mikst|inh|inhpu|inhpulv|inhaer|øyedr|øredr|depotpl|stikkpil|stikkp|supp|nesespr|pulv|kons|disperg|p t|entkaps|infk|infinj|miks|nesespray|nespr|øyed|krem|salve|lin|gran|subst|subs|su|pl|plast|tytab|tyggegum|disp)(?!\p{L})/iu;
 
 const DOSAGE_FORM_TOKENS = new Set(
   [
@@ -188,8 +190,15 @@ const EXTRA_FORM_WORDS = [
   "depotplaster", "depotinj", "depotøyedr", "depotgranulat", "enterogran", "medisinpellet",
   "væske", "påflekkingsvæske", "rektalvæske", "skyllevæske", "påhellingsvæske", "dentalvæske",
   "peritonealdialysevæske", "gran til enteromikst",
+  // Forkortelser fra PIM-navn («Metoprolol deptab 50mg», «Omeprazol entkaps 20mg»)
+  "(?:enterogran|depgran|gran)(?: (?:t|i)(?: miks?t?| kaps)?)?", "kons t(?:il)? miks?t?", "pu\\+væ(?: t)?", "pu(?: t)?", "inf\\/injsu", "øye-\\/øredr", "miks\\/rektalvæske?", "dråp", "deptab", "enttab", "entkaps", "tytab",
+  "kap", "kapsler", "tabletter", "dep", "ent", "lin", "miks", "subst", "subs", "su", "pl",
+  "plast", "depotpl", "infkon", "infkons", "infko", "infk", "infsu", "infinj", "injsu", "inhpu",
+  "inhpulv", "inhaer", "nespr", "nesespr", "øyed", "endos", "disp", "stikkpil", "stikkp",
 ].join("|");
-const EXTRA_FORM_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${EXTRA_FORM_WORDS})(?![\\p{L}\\p{N}])`, "giu");
+// Bindestrek og skråstrek regnes med som del av ordet, så «pl-48», «gel-forming» og «inf/inj»
+// ikke klippes i to.
+const EXTRA_FORM_RE = new RegExp(`(?<![\\p{L}\\p{N}/-])(?:${EXTRA_FORM_WORDS})(?![\\p{L}\\p{N}/-])`, "giu");
 
 function stripExtraFormWords(name: string): string {
   const stripped = name.replace(EXTRA_FORM_RE, " ").replace(/\s+/g, " ").trim();
