@@ -80,10 +80,15 @@ const normalizeStrengthIdentity = (
   const perHourSuffix = strength.perHour ? "/time" : "";
   return `${numeric}${unit}${perHourSuffix}`;
 };
+// Samme preparat = samme navn, form og styrke. Ulike merkevarer med samme virkestoff og styrke
+// (f.eks. Altermol og Paralgin forte, begge med 30 mg kodein) er ulike preparater og kan brukes sammen.
 const resolveMedicationIdentity = (
   medicationText: string,
   productIndex: ProductIndexItem[],
 ): {
+  productName: string | null;
+  /** Navn og form med original skrivemåte, til meldinger. */
+  displayName: string | null;
   substance: string | null;
   formulation: string | null;
   strength: string | null;
@@ -91,6 +96,8 @@ const resolveMedicationIdentity = (
   const raw = medicationText.trim();
   if (!raw) {
     return {
+      productName: null,
+      displayName: null,
       substance: null,
       formulation: null,
       strength: null,
@@ -107,8 +114,11 @@ const resolveMedicationIdentity = (
       ) || null
     : null;
   const strength = normalizeStrengthIdentity(parsed.strength);
+  const productName = parsed.product?.name ? normalizeMedicationIdentityText(parsed.product.name) : null;
 
-  return { substance, formulation, strength };
+  const displayName = parsed.product ? `${parsed.product.name} ${parsed.product.form}`.trim() : null;
+
+  return { productName, displayName, substance, formulation, strength };
 };
 const isDuplicateMedicationEntry = (
   rows: Row[],
@@ -117,7 +127,14 @@ const isDuplicateMedicationEntry = (
   productIndex: ProductIndexItem[],
 ) => {
   const nextIdentity = resolveMedicationIdentity(medicationText, productIndex);
-  if (!nextIdentity.substance || !nextIdentity.formulation || !nextIdentity.strength) return false;
+  if (
+    !nextIdentity.productName ||
+    !nextIdentity.substance ||
+    !nextIdentity.formulation ||
+    !nextIdentity.strength
+  ) {
+    return false;
+  }
 
   return rows.some((row) => {
     if (row.id === rowId) return false;
@@ -126,6 +143,8 @@ const isDuplicateMedicationEntry = (
     const existingIdentity = resolveMedicationIdentity(row.medicationText, productIndex);
 
     return (
+      !!existingIdentity.productName &&
+      nextIdentity.productName === existingIdentity.productName &&
       !!existingIdentity.substance &&
       !!existingIdentity.formulation &&
       !!existingIdentity.strength &&
@@ -197,21 +216,31 @@ export default function OMEQPage() {
     extract: extractVedtakNumber,
   });
 
+  // Siste rader, slik at dublettsjekken kan gjøres utenfor setRows (uten bivirkninger i oppdateringsfunksjonen).
+  const rowsRef = useRef(rows);
+  useEffect(() => {
+    rowsRef.current = rows;
+  }, [rows]);
+
   const setRowById = useCallback(
     (id: string, next: OMEQRowValue) => {
+      const current = rowsRef.current;
+      const existing = current.find((r) => r.id === id);
+      if (
+        existing &&
+        existing.medicationText !== next.medicationText &&
+        next.medicationText.trim() &&
+        isDuplicateMedicationEntry(current, id, next.medicationText, productIndex)
+      ) {
+        const navn =
+          resolveMedicationIdentity(next.medicationText, productIndex).displayName ??
+          stripProductNumberSuffix(next.medicationText);
+        setCopyToastMessage(`${navn} er allerede lagt til`);
+        return;
+      }
+
       setRows((prev) => {
-        const existingRow = prev.find((r) => r.id === id);
-        if (!existingRow) return prev;
-
-        const medicationChanged = existingRow.medicationText !== next.medicationText;
-        if (
-          medicationChanged &&
-          next.medicationText.trim() &&
-          isDuplicateMedicationEntry(prev, id, next.medicationText, productIndex)
-        ) {
-          return prev;
-        }
-
+        if (!prev.some((r) => r.id === id)) return prev;
         return prev.map((r) => (r.id === id ? { ...r, ...next } : r));
       });
     },
@@ -1100,7 +1129,7 @@ export default function OMEQPage() {
       <Snackbar
         open={Boolean(copyToastMessage)}
         onClose={() => setCopyToastMessage(null)}
-        autoHideDuration={2500}
+        autoHideDuration={3500}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         message={copyToastMessage ?? ""}
       />
