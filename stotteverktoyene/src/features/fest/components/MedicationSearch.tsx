@@ -22,7 +22,7 @@ import AddProductDialog from "./AddProductDialog";
 import { festToSearchIndex } from "../mappers/festToSearchIndex";
 import { pimToSearchIndex } from "../mappers/pimToSearchIndex";
 import type { SearchIndexItem } from "../../../utils/types";
-import { formatPreparatForTemplate, packSizeOf } from "../../standardtekster/utils/preparat";
+import { formatPreparatForTemplate, packSizeOf, setNesesprayKatalog } from "../../standardtekster/utils/preparat";
 
 type Med = {
   // Unique key used by UI (prefix with source to avoid collisions)
@@ -560,7 +560,10 @@ export const loadMedicationItems = () => {
         Array.isArray(hvModule.default) ? hvModule.default : [],
         customRows
       )
-    );
+    ).then((items) => {
+      setNesesprayKatalog(items);
+      return items;
+    });
   }
 
   return medicationItemsPromise;
