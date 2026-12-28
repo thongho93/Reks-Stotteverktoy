@@ -794,7 +794,7 @@ export default function LagerbeholdningPage() {
   }, []);
   const [sammenfoldet, setSammenfoldet] = useState(false);
   const autoSammenfoldetRef = useRef(false);
-  // Legemiddelkort: åpne/lukkede. Standard er åpne ved få legemidler og lukkede ved mange.
+  // Legemiddelkort: åpne/lukkede. Standard er åpent ved ett legemiddel og lukkede rader ved flere.
   const [kortApen, setKortApen] = useState<Record<string, boolean>>({});
   const [angre, setAngre] = useState<{ ids: string[]; tekst: string } | null>(null);
 
@@ -1196,9 +1196,9 @@ export default function LagerbeholdningPage() {
   const harInput = input.trim().length > 0;
   const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
-  // Fra tre legemidler vises de som lave rader i én oversikt, og detaljene åpnes i raden. Færre
-  // vises som åpne kort.
-  const visOversikt = visning.length >= 3;
+  // Fra to legemidler vises de som lave rader i én oversikt, og detaljene åpnes i raden. Er det bare
+  // ett, vises det som et åpent kort.
+  const visOversikt = visning.length >= 2;
   // Preparatene som kan stå i en felles tekst: samme grense som for «Svar».
   const fellesValg = beregninger.flatMap((g) =>
     statusKind(g) === "gronn" ? g.members.map((m) => ({ g, m, id: medlemId(g, m) })) : [],
@@ -1795,7 +1795,7 @@ export default function LagerbeholdningPage() {
                   )}
                 </Box>
 
-                {/* Fra tre legemidler ligger alle i én ramme, med én lav rad hver. */}
+                {/* Fra to legemidler ligger alle i én ramme, med én lav rad hver. */}
                 <Box
                   sx={
                     visOversikt
