@@ -255,3 +255,19 @@ export const parseUttakInput = (input: string): ParsedUttak[] =>
 /** Uttak (som starter på «N d.») som ikke kunne tolkes og dermed ikke er med i beregningen. */
 export const finnAvvisteUttak = (input: string): string[] =>
   byggRecords(input).filter((r) => parseUttakLine(r) === null);
+
+/** Samme tekst uansett linjeskift og mellomrom, så innlimt og kopiert historikk kan sammenlignes. */
+export const normaliserLinjer = (tekst: string): string =>
+  tekst
+    .split(/\r\n?|\n/)
+    .map((linje) => linje.trim())
+    .filter(Boolean)
+    .join("\n");
+
+/** Kort tall som kjenner igjen en historikk uten at selve teksten må huskes (FNV-1a). */
+export const fingeravtrykk = (tekst: string): string => {
+  let h = 0x811c9dc5;
+  const s = normaliserLinjer(tekst);
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return `${s.length}-${h >>> 0}`;
+};
