@@ -376,6 +376,48 @@ export const slaaSammenGrupper = (
   return resultat;
 };
 
+/** En gruppe av annen styrke som er slått inn i målgruppa. */
+export interface UlikStyrke {
+  key: string;
+  fra: { verdi: number; enhet: string };
+  til: { verdi: number; enhet: string };
+  /** null når styrkene ikke kan sammenlignes (f.eks. mg og mg/ml). Da telles mengden 1:1. */
+  faktor: number | null;
+  /** Mengden som er med i beregningen, i gruppas egne enheter. */
+  hentet: number;
+  enhet: string;
+}
+
+/** Hvilke av de innslåtte gruppene har en annen styrke enn målgruppa? */
+export const finnUlikeStyrker = (
+  grupper: Map<string, UttakGruppe>,
+  innslatt: string[],
+  maal: string,
+  referansedato: Date,
+): UlikStyrke[] => {
+  const vert = grupper.get(maal);
+  const til = vert ? gruppeStyrke(vert) : null;
+  if (!vert || !til) return [];
+  return innslatt.flatMap((key) => {
+    const gjest = grupper.get(key);
+    const fra = gjest ? gruppeStyrke(gjest) : null;
+    if (!gjest || !fra || (fra.enhet === til.enhet && fra.verdi === til.verdi)) return [];
+    const tellende = gjest.uttak.filter(
+      (u) => !u.annullert && u.dato != null && u.mengde != null && diffDays(referansedato, u.dato) >= 0,
+    );
+    return [
+      {
+        key,
+        fra,
+        til,
+        faktor: fra.enhet === til.enhet ? styrkeFaktor(gjest, vert) : null,
+        hentet: tellende.reduce((sum, u) => sum + (u.mengde ?? 0), 0),
+        enhet: velgEnhet(gjest.uttak),
+      },
+    ];
+  });
+};
+
 const capitalize = (value: string): string =>
   value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 
