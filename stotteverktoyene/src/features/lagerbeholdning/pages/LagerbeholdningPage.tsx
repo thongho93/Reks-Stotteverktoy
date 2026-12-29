@@ -69,6 +69,7 @@ import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVar
 import {
   beregnVare,
   finnGruppeMaal,
+  finnUlikeStyrker,
   formatDato,
   gruppeStyrke,
   fromDateInputValue,
@@ -80,6 +81,7 @@ import {
   parseDose,
   styrkeFaktor,
   toDateInputValue,
+  type UlikStyrke,
   type VareBeregning,
   type VareMedlem,
 } from "../lib/calc";
@@ -327,6 +329,16 @@ const ikkeMedTekst = (b: VareBeregning): string => {
 // Styrker regnes internt om til mg. Små verdier vises i mikrog (0,075 mg → 75 mikrog).
 const visStyrke = (s: { verdi: number; enhet: string }): string =>
   s.enhet === "mg" && s.verdi < 1 ? `${formatTall(s.verdi * 1000)} mikrog` : `${formatTall(s.verdi)} ${s.enhet}`;
+
+// «120 stk à 500 mg teller som 60 stk à 1000 mg.»
+const ulikStyrkeTekst = ({ fra, til, faktor, hentet, enhet }: UlikStyrke): string => {
+  const e = !enhet || /^(stk|boks|enpac|endose)$/i.test(enhet) ? "stk" : enhet.toLowerCase();
+  if (faktor == null) {
+    return `${visStyrke(fra)} og ${visStyrke(til)} kan ikke regnes om, så ${formatTall(hentet)} ${e} telles uten omregning.`;
+  }
+  const antall = hentet > 0 ? hentet : 1;
+  return `${formatTall(antall)} ${e} à ${visStyrke(fra)} teller som ${formatTall(antall * faktor)} ${e} à ${visStyrke(til)}.`;
+};
 
 // Doseringsperioder. Ukentlig/månedlig/intervall-dosering regnes om til et
 // gjennomsnittlig dagsforbruk (antall ÷ dager i perioden) som beregningen bruker.
@@ -1819,13 +1831,21 @@ export default function LagerbeholdningPage() {
                   const innslatt = [...grupperAuto.keys()].filter(
                     (k) => k !== key && finnGruppeMaal(grupperAuto, sammenslaing, k) === key,
                   );
+                  const ulikeStyrker = finnUlikeStyrker(grupperAuto, innslatt, key, referansedato);
                   const kandidater = beregninger.filter((o) => o.key !== key);
 
                   // Forslag om sammenslåing: samme virkestoff (ATC). Gruppa med lavest
                   // styrke slås inn i den med høyest (10 mg inn i 20 mg), og forslaget
                   // vises på begge kortene med tydelig retning. Dosen angis da i
                   // målgruppas styrke.
-                  let forslag: { gjest: string; vert: string; tekst: string; knapp: string; usikker: boolean } | null = null;
+                  let forslag: {
+                    gjest: string;
+                    vert: string;
+                    tekst: string;
+                    knapp: string;
+                    usikker: boolean;
+                    ulikStyrke: boolean;
+                  } | null = null;
                   if (!b.merged) {
                     const denne = grupper.get(key);
                     const denneStyrke = denne ? gruppeStyrke(denne) : null;
@@ -1872,6 +1892,7 @@ export default function LagerbeholdningPage() {
                           : `${gjestNavn} kan slås inn her. ${omregning}`,
                         knapp: denneErGjest ? "Slå inn i " + (vS ? `${visStyrke(vS)}` : "den andre") : "Slå inn her",
                         usikker: !sammeAtc,
+                        ulikStyrke: faktor !== 1,
                       };
                       break;
                     }
@@ -1995,6 +2016,23 @@ export default function LagerbeholdningPage() {
                                   size="small"
                                   label={varenrIGruppe(b).length >= 2 ? `${varenrIGruppe(b).length} varenr` : "Slått sammen"}
                                   sx={{ height: 20, flex: "none", fontSize: 11, fontWeight: 600, backgroundColor: alpha(TEAL, dark ? 0.25 : 0.14) }}
+                                />
+                              </Tooltip>
+                            )}
+                            {ulikeStyrker.length > 0 && (
+                              <Tooltip title={ulikeStyrker.map(ulikStyrkeTekst).join(" ")}>
+                                <Chip
+                                  size="small"
+                                  icon={<WarningAmberIcon />}
+                                  label="Ulike styrker"
+                                  sx={{
+                                    height: 22,
+                                    flex: "none",
+                                    fontWeight: 600,
+                                    border: `1px solid ${alpha("#F5A623", 0.55)}`,
+                                    backgroundColor: alpha("#F5A623", dark ? 0.18 : 0.16),
+                                    "& .MuiChip-icon": { fontSize: 15, color: dark ? "#F5A623" : "#9A5B00" },
+                                  }}
                                 />
                               </Tooltip>
                             )}
@@ -2146,6 +2184,21 @@ export default function LagerbeholdningPage() {
                                   }}
                                 />
                               ) : null}
+                              {ulikeStyrker.length > 0 && (
+                                <Chip
+                                  size="small"
+                                  icon={<WarningAmberIcon />}
+                                  label="Ulike styrker"
+                                  sx={{
+                                    height: 22,
+                                    flex: "none",
+                                    fontWeight: 600,
+                                    border: `1px solid ${alpha("#F5A623", 0.55)}`,
+                                    backgroundColor: alpha("#F5A623", dark ? 0.18 : 0.16),
+                                    "& .MuiChip-icon": { fontSize: 15, color: dark ? "#F5A623" : "#9A5B00" },
+                                  }}
+                                />
+                              )}
                             </Box>
                             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, fontSize: 13 }}>
                               {metaDeler.join(" · ")}
@@ -2193,6 +2246,38 @@ export default function LagerbeholdningPage() {
                           </Typography>
                           {slaaSammenOgFjern}
                         </Box>
+                      )}
+                      {ulikeStyrker.length > 0 && (
+                        <Alert
+                          severity="warning"
+                          role="status"
+                          sx={{ borderRadius: "8px", border: `1px solid ${alpha("#F5A623", 0.55)}`, "& .MuiAlert-message": { flex: 1 } }}
+                        >
+                          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.25 }}>
+                            <Box sx={{ flex: "1 1 260px" }}>
+                              <strong>Ulike styrker er slått sammen.</strong>
+                              {ulikeStyrker.map((u) => (
+                                <Box key={u.key}>{ulikStyrkeTekst(u)}</Box>
+                              ))}
+                              <Box>Dosen gjelder {visStyrke(ulikeStyrker[0].til)}.</Box>
+                            </Box>
+                            <Button
+                              variant="outlined"
+                              color="inherit"
+                              size="small"
+                              onClick={() =>
+                                setSammenslaing((prev) => {
+                                  const next = { ...prev };
+                                  for (const u of ulikeStyrker) delete next[u.key];
+                                  return next;
+                                })
+                              }
+                              sx={{ textTransform: "none", fontWeight: 600, borderRadius: "6px", height: 36 }}
+                            >
+                              Del opp igjen
+                            </Button>
+                          </Box>
+                        </Alert>
                       )}
                       {kind === "gronn" && (
                         <Box
@@ -2307,7 +2392,9 @@ export default function LagerbeholdningPage() {
                         >
                           <CallMergeIcon sx={{ color: dark ? "#5FD3C6" : "#0B7F72" }} />
                           <Typography variant="body2" sx={{ flex: "1 1 260px" }}>
-                            <strong>{forslag.usikker ? "Ser ut til å være samme virkestoff." : "Samme virkestoff."}</strong>{" "}
+                            <strong>
+                              {`${forslag.usikker ? "Ser ut til å være samme virkestoff" : "Samme virkestoff"}${forslag.ulikStyrke ? ", men ulik styrke" : ""}.`}
+                            </strong>{" "}
                             {forslag.tekst}
                             {forslag.usikker ? " Navnet ligner virkestoffet, men preparatet finnes ikke i FEST. Kontroller før du slår sammen." : ""}
                           </Typography>
@@ -3004,7 +3091,10 @@ export default function LagerbeholdningPage() {
                     <Box>
                       {o.varenavn}
                       {faktor !== 1 && fraStyrke && tilStyrke ? (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                        <Typography
+                          variant="caption"
+                          sx={{ display: "block", fontWeight: 600, color: (t) => (t.palette.mode === "dark" ? "#F5A623" : "#9A5B00") }}
+                        >
                           {`Ulik styrke: 1 stk à ${visStyrke(fraStyrke)} teller som ${formatTall(faktor)} stk à ${visStyrke(tilStyrke)}`}
                         </Typography>
                       ) : null}
