@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { PreparatRow } from "../types";
+import { erInkontinensutstyr } from "./inkontinensutstyr";
 import { settInnStyrke } from "./styrkeUtenEnhet";
 
 // Produsentnavn slik de står i preparatnavnene. Listen er med vilje streng: å fjerne et ord
@@ -1303,12 +1304,18 @@ export function usePreparatRows() {
             baseText: meta?.baseText ?? null,
             producerText: meta?.producerText ?? null,
             packSize: meta?.packSize ?? null,
+            inkontinensutstyr: erInkontinensutstyr(meta?.baseText ?? picked),
           },
         ];
       });
     },
     [],
   );
+
+  // Rettet fellesnavn for inkontinensutstyr. null = standardnavnet.
+  const setGruppenavn = useCallback((ids: number[], gruppenavn: string | null) => {
+    setPreparatRows((prev) => prev.map((r) => (ids.includes(r.id) ? { ...r, gruppenavn } : r)));
+  }, []);
 
   const removePreparatById = useCallback((id: number) => {
     setPreparatRows((prev) => {
@@ -1356,6 +1363,7 @@ export function usePreparatRows() {
     addFreeTextPreparat,
     removePreparatById,
     reformatPickedPreparats,
+    setGruppenavn,
   };
 }
 

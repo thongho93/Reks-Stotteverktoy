@@ -8,6 +8,7 @@ import DateTokenInput from "../components/DateTokenInput";
 import FormuleringTokenInput from "../components/FormuleringTokenInput";
 import PreparatTokenInput from "../components/PreparatTokenInput";
 import { COPY_SKIP_ATTR, COPY_SKIP_MARK, COPY_SKIP_SENTENCE } from "./copySelection";
+import { INKONTINENSUTSTYR, storForbokstavIStarten } from "./inkontinensutstyr";
 import { isReservedBraceToken, pakkeWordForValue } from "./preparat";
 
 export function renderContentWithPreparatHighlight(
@@ -1044,11 +1045,6 @@ export function renderContentWithPreparatHighlight(
     const hasPreparat1Token = text.includes(placeholder1);
 
     const renderChipList = (items: string[]) => {
-      if (items.length === 0) return null;
-      if (items.length === 1) {
-        return renderPickedChip(0, items[0], pickedPrimarySx);
-      }
-
       return (
         <>
           {items.map((item, idx) => {
@@ -1072,12 +1068,13 @@ export function renderContentWithPreparatHighlight(
           if (part === placeholder0) {
             if (pickedList.length > 0) {
               // If the template only has PREPARAT, render all picked preparats as separate orange chips.
+              const first = storForbokstavIStarten(picked0Value, parts.slice(0, i).join(""));
               if (!hasPreparat1Token && pickedList.length > 1) {
-                return <span key={i}>{renderChipList(pickedList)}</span>;
+                return <span key={i}>{renderChipList([first, ...pickedList.slice(1)])}</span>;
               }
 
               // Otherwise, PREPARAT is the primary slot -> show first picked.
-              return renderPickedChip(0, picked0Value, pickedPrimarySx, i);
+              return renderPickedChip(0, first, pickedPrimarySx, i);
             }
 
             // Ingen valgt ennå: fritekst kan skrives rett på merkelappen.
@@ -1092,7 +1089,7 @@ export function renderContentWithPreparatHighlight(
           }
 
           if (part === placeholder1) {
-            const picked1 = picked1Value;
+            const picked1 = storForbokstavIStarten(picked1Value, parts.slice(0, i).join(""));
 
             if (picked1) {
               return renderPickedChip(1, picked1, pickedSecondarySx, i);
@@ -1116,7 +1113,8 @@ export function renderContentWithPreparatHighlight(
   }
 
   const pickedList = (pickedPreparats ?? []).map((p) => (p ?? "").trim()).filter(Boolean);
-  const needles = pickedList;
+  // Fellesnavnet er et vanlig ord, og skal ikke merkes når teksten bruker det selv.
+  const needles = pickedList.filter((p) => p !== INKONTINENSUTSTYR);
   if (needles.length > 0) {
     const enableSecondary = Boolean(opts?.enableSecondaryHighlight);
     // Use the second non-empty picked value as “secondary”. If there is only one picked value,
