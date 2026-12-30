@@ -523,6 +523,10 @@
   --std-accent-contrast: #ffffff;
   --std-missing: #8a4b00;
   --std-ready: #23704a;
+  --std-combine: #0f6e8c;
+  --std-combine-bg: #e3f3f8;
+  --std-combine-line: #9fd0e0;
+  --std-combine-contrast: #ffffff;
 }
 
 :global([data-app-theme="dark"]) .page {
@@ -537,6 +541,10 @@
   --std-accent-contrast: #06140c;
   --std-missing: #ffd092;
   --std-ready: #a6ebc2;
+  --std-combine: #7dd3fc;
+  --std-combine-bg: #0d2434;
+  --std-combine-line: #1f4f6b;
+  --std-combine-contrast: #062032;
 }
 
 .grid {
@@ -997,6 +1005,181 @@
   opacity: 0.45;
 }
 
+/* ---- Tekster som skal kombineres til én melding ---- */
+
+.page .actionBar .kombinerButton {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--std-combine) !important;
+  border-color: var(--std-combine-line) !important;
+  background-color: var(--std-combine-bg) !important;
+}
+
+.page .actionBar .kombinerButton:hover {
+  border-color: var(--std-combine) !important;
+}
+
+.page .actionBar .kombinerButton:global(.Mui-disabled) {
+  opacity: 0.45;
+}
+
+.kombiner {
+  flex: none;
+  padding: 10px var(--std-gutter) 12px;
+  border-top: 1px solid var(--std-combine-line);
+  background: var(--std-combine-bg);
+}
+
+.kombinerHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.kombinerHeader h2 {
+  flex: 1 1 130px;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.kombinerTom {
+  text-transform: none !important;
+  font-weight: 500 !important;
+}
+
+.kombinerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page .kombiner .promptButton,
+.page .kombiner .promptCopyButton {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  text-transform: none;
+  box-shadow: none !important;
+}
+
+.page .kombiner .promptButton {
+  border-color: var(--std-line) !important;
+  background-color: var(--std-card) !important;
+}
+
+.page .kombiner .promptButton:hover {
+  border-color: var(--std-combine) !important;
+}
+
+.page .kombiner .promptCopyButton {
+  min-width: 150px;
+  font-weight: 700;
+  color: var(--std-combine-contrast) !important;
+  background-color: var(--std-combine) !important;
+}
+
+.page .kombiner .promptCopyButton:hover {
+  filter: brightness(1.08);
+}
+
+.kombinerRows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 132px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--std-combine-line) transparent;
+}
+
+
+.kombinerRows li {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--std-line);
+  border-radius: 10px;
+  background: var(--std-card);
+}
+
+.kombinerRows li.kombinerRowOpen {
+  border-color: var(--std-combine);
+}
+
+.kombinerRowText {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  padding: 7px 4px;
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.kombinerRowText b {
+  font-weight: 600;
+}
+
+.kombinerRowText span {
+  font-size: 0.82rem;
+  opacity: 0.75;
+}
+
+.kombinerRowText:focus-visible {
+  outline: 2px solid var(--std-combine);
+  outline-offset: -2px;
+}
+
+.kombinerNr {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--std-combine-line);
+  border-radius: 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--std-combine);
+  background: var(--std-combine-bg);
+}
+
+.kombinerInfo {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.kombinerInfo svg {
+  flex: none;
+  color: var(--std-combine);
+}
+
 .pageFooter {
   margin-top: 6px;
   display: flex;
@@ -1218,6 +1401,15 @@
     overflow-y: auto;
     border-left: 0;
     border-top: 1px solid var(--std-line);
+  }
+
+  /* Med tekster i listen må panelet og listen gi plass til selve teksten. */
+  .mainSplit:has(.kombiner) .followPanel {
+    flex-basis: 20%;
+  }
+
+  .kombinerRows {
+    max-height: 76px;
   }
 
   .followContext {

@@ -1364,6 +1364,8 @@ export function usePreparatRows() {
     removePreparatById,
     reformatPickedPreparats,
     setGruppenavn,
+    /** Setter tilbake rader som er tatt vare på tidligere. */
+    restorePreparatRows: setPreparatRows,
   };
 }
 

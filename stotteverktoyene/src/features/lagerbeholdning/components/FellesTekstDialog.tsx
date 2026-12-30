@@ -26,8 +26,9 @@ import {
   getAutomaticClockTallDay,
   getAutomaticClockTallTime,
 } from "../../standardtekster/utils/clock";
+import { blanderSvarOgInfo } from "../../standardtekster/utils/aiPrompt";
 import { templateHasKlokkeslettDagToken } from "../../standardtekster/utils/preparat";
-import { blanderSvarOgInfo, lagFellesPrompt, maanedOgAar } from "../lib/aiPrompt";
+import { lagFellesPrompt, maanedOgAar } from "../lib/aiPrompt";
 
 export type FellesPreparat = { id: string; navn: string; dekketTil: Date };
 

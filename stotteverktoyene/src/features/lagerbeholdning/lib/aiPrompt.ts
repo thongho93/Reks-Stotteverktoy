@@ -2,6 +2,7 @@
 // datoer, eller som skal ha hver sin standardtekst. Prompten inneholder bare preparatnavn, måned og standardteksten, aldri uttak eller
 // opplysninger om kunden. Navnet til den som svarer (XX) legges heller ikke inn her: AI-chatten spør
 // om det første gang og husker det selv.
+import { blanderSvarOgInfo, navnInstruks } from "../../standardtekster/utils/aiPrompt";
 import { removeCompanyName } from "../../standardtekster/utils/content";
 import {
   getOptionalGroupIndicesWithDosering,
@@ -44,14 +45,6 @@ export function klargjorMal(mal: string, antall: number): string {
 
 /** Feltene i malen som må fylles ut for hånd etterpå, f.eks. KLOKKESLETT_DAG. */
 export const utfyllesSenere = (klarMal: string): string[] => [...new Set(klarMal.match(UTFYLLES_SENERE_RE) ?? [])];
-
-// Noen standardtekster ber om svar innen en frist, andre sier at meldingen ikke kan besvares.
-const BER_OM_SVAR_RE = /\bKLOKKESLETT_DAG\b|\bsvar(?:e)?(?: oss)? innen\b/i;
-const KAN_IKKE_SVARE_RE = /\bikke (?:svare på denne|besvares)/i;
-
-/** Sant når noen av tekstene ber kunden svare, mens andre sier at det ikke går. */
-export const blanderSvarOgInfo = (maler: string[]): boolean =>
-  maler.some((m) => BER_OM_SVAR_RE.test(m)) && maler.some((m) => KAN_IKKE_SVARE_RE.test(m));
 
 // Samme navn og måned (f.eks. to pakningsstørrelser) trenger bare én linje.
 const preparatlinjer = (preparater: PromptPreparat[]): string[] => [
@@ -121,17 +114,7 @@ export function lagFellesPrompt(grupper: PromptGruppe[], svarfrist = ""): string
     `${harNavn ? "Når du har navnet mitt, svar" : "Svar"} bare med den ferdige teksten, som ren tekst uten fet skrift eller overskrifter.`,
   ];
 
-  // Står før reglene, så AI-chatten avklarer navnet før den skriver teksten.
-  const navn = harNavn
-    ? [
-        "Navnet mitt:",
-        `«XX» i ${flere ? "standardtekstene" : "standardteksten"} er fornavnet mitt. Sjekk først om du har lagret det i minnet ditt fra før.`,
-        "- Har du det: bytt ut «XX» med navnet, uten å spørre.",
-        "- Har du det ikke: spør meg om fornavnet, og vent på svaret før du skriver teksten. Lagre det i minnet ditt som navnet jeg bruker i kundemeldinger, så du kan bruke det neste gang jeg limer inn en slik prompt. Ikke gjett på navnet.",
-        "Navnet er det eneste du skal lagre i minnet fra denne samtalen.",
-        "",
-      ]
-    : [];
+  const navn = harNavn ? navnInstruks(flere ? "standardtekstene" : "standardteksten") : [];
 
   const innledning = flere
     ? [

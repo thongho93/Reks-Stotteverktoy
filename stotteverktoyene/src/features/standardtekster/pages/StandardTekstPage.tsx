@@ -25,6 +25,7 @@ import { standardTeksterApi } from "../services/standardTeksterApi";
 import { useAuthUser } from "../../../app/auth/Auth";
 import { useAutoVnrPreference } from "../../../shared/hooks/useAutoVnrPreference";
 import AddIcon from "@mui/icons-material/Add";
+import CheckIcon from "@mui/icons-material/Check";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -80,6 +81,8 @@ import { useStandardTekster } from "../hooks/useStandardTekster";
 import { useStandardTekstHotkeys } from "../hooks/useStandardTekstHotkeys";
 import { useStandardTekstFavorites } from "../hooks/useStandardTekstFavorites";
 import FollowUpPanel from "../components/FollowUpPanel";
+import KombinerListe from "../components/KombinerListe";
+import { nummerPerTekst, useKombinerteTekster, type KombinertTekst } from "../utils/kombinerte";
 import { isReplyText } from "../utils/replies";
 import PreparatPanel from "../components/PreparatPanel";
 import ProductLinksPanel from "../components/ProductLinksPanel";
@@ -574,6 +577,7 @@ export default function StandardTekstPage() {
     setPickedForRow,
     addFreeTextPreparat,
     setGruppenavn,
+    restorePreparatRows,
   } = usePreparatRows();
 
   // Preparatene som er valgt nå, brukt til å anbefale tekster som er knyttet til dem.
@@ -691,6 +695,7 @@ export default function StandardTekstPage() {
     "XX, farmasøyt";
 
   const clearInputFields = () => {
+    setRedigererId(null);
     // Reset tall fields based on the currently selected template
     setTallByIndex(buildInitialTallValues(activeTemplateContent));
     setDoseringByIndex({ 0: "" });
@@ -1138,6 +1143,17 @@ export default function StandardTekstPage() {
     }
   }, [clearOnCopy]);
   const [showGuide, setShowGuide] = useState(false);
+
+  // Ferdig utfylte tekster som skal flettes til én melding med en AI-prompt.
+  const [kombinerte, setKombinerte] = useKombinerteTekster();
+  // Teksten i listen som er åpnet for endring. «Kombiner» lagrer da endringene i den.
+  const [redigererId, setRedigererId] = useState<number | null>(null);
+  const kombinertNummer = useMemo(() => nummerPerTekst(kombinerte), [kombinerte]);
+  useEffect(() => {
+    if (redigererId === null) return;
+    // Er en annen tekst valgt, eller er teksten tatt ut av listen, er man ferdig med å endre den.
+    if (kombinerte.find((k) => k.id === redigererId)?.tekstId !== selectedId) setRedigererId(null);
+  }, [kombinerte, redigererId, selectedId]);
 
   const [includeManufacturerInPreparatText, setIncludeManufacturerInPreparatText] =
     useState<boolean>(() => {
@@ -2444,9 +2460,8 @@ export default function StandardTekstPage() {
     setErrorLocal(null);
   };
 
-  const copyBodyToClipboard = async (): Promise<boolean> => {
-    if (!selected) return false;
-    if (isEditing) return false;
+  // Teksten med alle feltene fylt inn. `navn` settes inn for XX. Uten navn blir XX stående.
+  const lagFerdigTekst = (navn: string | null | undefined): string => {
     const selectedContent = activeTemplateContent;
     // All validering under kjører mot den effektive malen, ikke rå-malen: det som
     // ikke havner i kopiert tekst skal ikke kreves utfylt. Garantien består – alt
@@ -2454,23 +2469,10 @@ export default function StandardTekstPage() {
     // ikke nå kunden.
     const validationContent = effectiveTemplateContent;
 
-    // If the user has marked (selected) text, do NOT auto-copy the full template.
-    // This keeps normal text selection + Ctrl/Cmd+C working.
-    const selectionText = window.getSelection?.()?.toString() ?? "";
-    if (selectionText.trim().length > 0) {
-      return false;
-    }
-
-    const validationError = getCopyValidationError();
-    if (validationError) {
-      setErrorLocal(validationError);
-      return false;
-    }
-
     // Build base text
     let text = buildPreviewContent({
       template: selectedContent,
-      firstName,
+      firstName: navn,
       picked: pickedPreparats,
     });
 
@@ -2593,7 +2595,64 @@ export default function StandardTekstPage() {
       }
     }
 
-    text = (text ?? "").trim();
+    return (text ?? "").trim();
+  };
+
+  // «Tøm etter kopi»: gjør klart til neste tekst.
+  const clearAfterCopy = () => {
+    const selectedContent = activeTemplateContent;
+    clearPreparats();
+    // Produsent og størrelse gjelder bare for denne teksten. Auto vnr og «Tøm etter kopi» beholdes.
+    setIncludeManufacturerInPreparatText(false);
+    setIncludePackSizeInPreparatText(false);
+    setVirkestoffByKey({});
+    setFormuleringByPreparatKey({});
+
+    if (templateHasTallToken(selectedContent)) {
+      setTallByIndex(buildInitialTallValues(selectedContent));
+    } else {
+      setTallByIndex({ 0: "" });
+    }
+    setAltByIndex({});
+    setOptionalRemovedByIndex({});
+    setDoseringByIndex({ 0: "" });
+    setFritekstByIndex({ 0: "" });
+    resetClockToAutomatic();
+
+    setSearch("");
+    setDatoInput("");
+    if (templateHasFormuleringTokens(selectedContent)) {
+      const fIndices = getFormuleringTokenIndices(selectedContent);
+      if (fIndices.length) {
+        const nextF: Record<number, string> = {};
+        for (const i of fIndices) nextF[i] = "";
+        setFormuleringByIndex(nextF);
+      } else {
+        setFormuleringByIndex({ 0: "" });
+      }
+    } else {
+      setFormuleringByIndex({ 0: "" });
+    }
+  };
+
+  const copyBodyToClipboard = async (): Promise<boolean> => {
+    if (!selected) return false;
+    if (isEditing) return false;
+
+    // If the user has marked (selected) text, do NOT auto-copy the full template.
+    // This keeps normal text selection + Ctrl/Cmd+C working.
+    const selectionText = window.getSelection?.()?.toString() ?? "";
+    if (selectionText.trim().length > 0) {
+      return false;
+    }
+
+    const validationError = getCopyValidationError();
+    if (validationError) {
+      setErrorLocal(validationError);
+      return false;
+    }
+
+    const text = lagFerdigTekst(firstName);
     if (!text) return false;
 
     try {
@@ -2601,40 +2660,7 @@ export default function StandardTekstPage() {
       setCopied(true);
       logUsage("standardtekst_copy", { standardtekstId: selected.id });
 
-      if (clearOnCopy) {
-        clearPreparats();
-        // Produsent og størrelse gjelder bare for denne teksten. Auto vnr og «Tøm etter kopi» beholdes.
-        setIncludeManufacturerInPreparatText(false);
-        setIncludePackSizeInPreparatText(false);
-        setVirkestoffByKey({});
-        setFormuleringByPreparatKey({});
-
-        if (templateHasTallToken(selectedContent)) {
-          setTallByIndex(buildInitialTallValues(selectedContent));
-        } else {
-          setTallByIndex({ 0: "" });
-        }
-        setAltByIndex({});
-        setOptionalRemovedByIndex({});
-        setDoseringByIndex({ 0: "" });
-        setFritekstByIndex({ 0: "" });
-        resetClockToAutomatic();
-
-        setSearch("");
-        setDatoInput("");
-        if (templateHasFormuleringTokens(selectedContent)) {
-          const fIndices = getFormuleringTokenIndices(selectedContent);
-          if (fIndices.length) {
-            const nextF: Record<number, string> = {};
-            for (const i of fIndices) nextF[i] = "";
-            setFormuleringByIndex(nextF);
-          } else {
-            setFormuleringByIndex({ 0: "" });
-          }
-        } else {
-          setFormuleringByIndex({ 0: "" });
-        }
-      }
+      if (clearOnCopy) clearAfterCopy();
 
       return true;
     } catch {
@@ -2652,39 +2678,7 @@ export default function StandardTekstPage() {
         setCopied(true);
         logUsage("standardtekst_copy", { standardtekstId: selected.id });
 
-        if (clearOnCopy) {
-          clearPreparats();
-          setIncludeManufacturerInPreparatText(false);
-          setIncludePackSizeInPreparatText(false);
-          setVirkestoffByKey({});
-          setFormuleringByPreparatKey({});
-
-          if (templateHasTallToken(selectedContent)) {
-            setTallByIndex(buildInitialTallValues(selectedContent));
-          } else {
-            setTallByIndex({ 0: "" });
-          }
-          setAltByIndex({});
-          setOptionalRemovedByIndex({});
-          setDoseringByIndex({ 0: "" });
-          setFritekstByIndex({ 0: "" });
-          resetClockToAutomatic();
-
-          setSearch("");
-          setDatoInput("");
-          if (templateHasFormuleringTokens(selectedContent)) {
-            const fIndices = getFormuleringTokenIndices(selectedContent);
-            if (fIndices.length) {
-              const nextF: Record<number, string> = {};
-              for (const i of fIndices) nextF[i] = "";
-              setFormuleringByIndex(nextF);
-            } else {
-              setFormuleringByIndex({ 0: "" });
-            }
-          } else {
-            setFormuleringByIndex({ 0: "" });
-          }
-        }
+        if (clearOnCopy) clearAfterCopy();
 
         return true;
       } catch {
@@ -2693,6 +2687,92 @@ export default function StandardTekstPage() {
       }
     }
   };
+
+  // Legger den utfylte teksten i listen over tekster som skal kombineres, eller lagrer endringene
+  // når den ble åpnet derfra. Samme krav til utfylte felt som ved kopiering.
+  const leggTilKombinert = () => {
+    if (!selected || isEditing) return;
+    const validationError = getCopyValidationError();
+    if (validationError) {
+      setErrorLocal(validationError);
+      return;
+    }
+    // XX blir stående: navnet skal ikke inn i prompten, AI-chatten husker det selv.
+    const tekst = lagFerdigTekst(null);
+    if (!tekst) return;
+    if (kombinerte.some((k) => k.id !== redigererId && k.tekstId === selected.id && k.tekst === tekst)) {
+      setErrorLocal("Denne teksten ligger allerede i listen.");
+      return;
+    }
+
+    const ny: KombinertTekst = {
+      id: redigererId ?? Math.max(0, ...kombinerte.map((k) => k.id)) + 1,
+      tekstId: selected.id,
+      tittel: selected.title,
+      preparater: formatPreparatList(tekstPreparater.map((p) => p.text)),
+      tekst,
+      mal: effectiveTemplateContent,
+      utfylling: {
+        preparatRows,
+        virkestoffByKey,
+        formuleringByPreparatKey,
+        formuleringByIndex,
+        autoFormulering: { ...autoFormuleringRef.current },
+        tallByIndex,
+        doseringByIndex,
+        fritekstByIndex,
+        altByIndex,
+        optionalRemovedByIndex,
+        clockTime,
+        clockDay,
+        datoInput,
+      },
+    };
+    setKombinerte((prev) =>
+      redigererId === null ? [...prev, ny] : prev.map((k) => (k.id === redigererId ? ny : k)),
+    );
+    setRedigererId(null);
+    setErrorLocal(null);
+    if (clearOnCopy) clearAfterCopy();
+  };
+
+  // Åpner en tekst fra listen med feltene slik de ble fylt ut.
+  const aapneKombinert = (k: KombinertTekst) => {
+    if (!items.some((it) => it.id === k.tekstId)) {
+      setErrorLocal("Standardteksten finnes ikke lenger.");
+      return;
+    }
+    if (guardSelect(k.tekstId)) return;
+    const u = k.utfylling;
+    restorePreparatRows(u.preparatRows);
+    setVirkestoffByKey(u.virkestoffByKey);
+    setFormuleringByPreparatKey(u.formuleringByPreparatKey);
+    setFormuleringByIndex(u.formuleringByIndex);
+    autoFormuleringRef.current = { ...u.autoFormulering };
+    setTallByIndex(u.tallByIndex);
+    setDoseringByIndex(u.doseringByIndex);
+    setFritekstByIndex(u.fritekstByIndex);
+    setAltByIndex(u.altByIndex);
+    setOptionalRemovedByIndex(u.optionalRemovedByIndex);
+    // Svarfristen som ligger i listen skal ikke endre seg av seg selv mens teksten er åpen.
+    setClockAutoManaged(false);
+    setClockTime(u.clockTime);
+    setClockDay(u.clockDay);
+    setDatoInput(u.datoInput);
+    setErrorLocal(null);
+    setRedigererId(k.id);
+    if (k.tekstId !== selectedId) {
+      preserveInputsOnNextSelectRef.current = true;
+      setSelectedId(k.tekstId);
+    }
+  };
+
+  const flyttKombinertOpp = (index: number) =>
+    setKombinerte((prev) => {
+      const next = [...prev];
+      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+      return next;
+    });
 
   // Avbryt/Slett på en ny tekst som aldri er lagret: det finnes ingenting å slette i databasen,
   // så teksten forkastes. Har du skrevet noe, spør vi først.
@@ -2966,6 +3046,7 @@ export default function StandardTekstPage() {
             <li>Hvis teksten har egne felt, fyll inn tall, dato, formulering eller klokkeslett før du kopierer. Dato, klokkeslett og formulering velges rett i teksten.</li>
             <li>Klokkeslett velges ved å klikke på det i teksten. Appen foreslår tid og i dag eller i morgen ut fra klokka.</li>
             <li>Velg om produsent og pakningsstørrelse skal tas med i preparatteksten via bryterne under preparatsøket.</li>
+            <li>Skal flere standardtekster bli til én melding? Fyll ut hver tekst og trykk «Kombiner». Kopier så AI-prompten og lim den inn i AI-chatten.</li>
             <li>Trykk «Kopier tekst» eller klikk i teksten for å kopiere. Hvis "Tøm etter kopiering" er på, nullstilles feltene automatisk etterpå.</li>
             {isAdmin && (
               <li>
@@ -3003,6 +3084,7 @@ export default function StandardTekstPage() {
             onToggleFavorite={toggleFavorite}
             onMoveFavorite={moveFavoriteTo}
             recommendedIds={recommendedIds}
+            kombinertNummer={kombinertNummer}
             onSelectRecommended={(id) => {
               if (guardSelect(id)) return;
               if (id !== selectedId) keepPreparatsOnNextSelectRef.current = true;
@@ -3423,6 +3505,23 @@ export default function StandardTekstPage() {
               </Box>
 
               {!isEditing && (
+                <KombinerListe
+                  tekster={kombinerte}
+                  redigererId={redigererId}
+                  onAapne={aapneKombinert}
+                  onFlyttOpp={flyttKombinertOpp}
+                  onFjern={(id) => setKombinerte((prev) => prev.filter((k) => k.id !== id))}
+                  onTom={() => setKombinerte([])}
+                  onKopiert={() => {
+                    // Teller som at hver av tekstene er brukt, som når de kopieres én og én.
+                    for (const id of new Set(kombinerte.map((k) => k.tekstId))) {
+                      logUsage("standardtekst_copy", { standardtekstId: id });
+                    }
+                  }}
+                />
+              )}
+
+              {!isEditing && (
                 <Box component="footer" className={styles.actionBar}>
                   <Box className={styles.actionButtons}>
                     {selected && (
@@ -3442,6 +3541,20 @@ export default function StandardTekstPage() {
                       title="Tøm preparater og felt (Escape)"
                     >
                       Tøm
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      className={styles.kombinerButton}
+                      disabled={!selected || lockBeforeEdit}
+                      startIcon={redigererId === null ? <AddIcon /> : <CheckIcon />}
+                      onClick={leggTilKombinert}
+                      title={
+                        redigererId === null
+                          ? "Legg teksten i en liste, og lag én melding av flere tekster"
+                          : "Lagre endringene i listen"
+                      }
+                    >
+                      {redigererId === null ? "Kombiner" : "Lagre i listen"}
                     </Button>
                     <Button
                       variant="contained"
@@ -3469,6 +3582,7 @@ export default function StandardTekstPage() {
                 }
                 followUps={selected?.followUps ?? []}
                 replies={replyTexts}
+                kombinertNummer={kombinertNummer}
                 favorites={favorites}
                 onToggleFavorite={toggleFavorite}
                 selectedId={selected?.id ?? null}
