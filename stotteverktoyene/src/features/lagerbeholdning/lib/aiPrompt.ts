@@ -6,9 +6,11 @@ import { removeCompanyName } from "../../standardtekster/utils/content";
 import {
   getOptionalGroupIndicesWithDosering,
   replaceDenDeTokenByCount,
+  replaceKlokkeslettDagTokens,
   replaceMedisineneTokenByCount,
   replaceOptionalGroups,
   replaceVareTokenByCount,
+  templateHasKlokkeslettDagToken,
 } from "../../standardtekster/utils/preparat";
 
 export type PromptPreparat = { navn: string; dekketTil: Date };
@@ -63,19 +65,24 @@ const preparatlinjer = (preparater: PromptPreparat[]): string[] => [
 /**
  * Én prompt for alle gruppene. Har preparatene ulike standardtekster, bes AI-chatten flette tekstene
  * til én melding der hvert preparat bare får det som står i sin egen tekst.
+ * `svarfrist` settes inn for KLOKKESLETT_DAG, f.eks. «14 i dag» eller «i løpet av dagen».
  * Tom tekst når det er færre enn to ulike preparater; da trengs ingen felles tekst.
  */
-export function lagFellesPrompt(grupper: PromptGruppe[]): string {
+export function lagFellesPrompt(grupper: PromptGruppe[], svarfrist = ""): string {
   const deler = grupper
     .map((g) => ({ mal: g.mal, linjer: preparatlinjer(g.preparater) }))
     .filter((g) => g.linjer.length > 0)
-    .map((g) => ({ linjer: g.linjer, tekst: klargjorMal(g.mal, g.linjer.length) }));
+    .map((g) => {
+      const klar = klargjorMal(g.mal, g.linjer.length);
+      return { ...g, tekst: svarfrist ? replaceKlokkeslettDagTokens(klar, svarfrist) : klar };
+    });
   if (new Set(deler.flatMap((d) => d.linjer)).size < 2) return "";
 
   const flere = deler.length > 1;
   const alleTekster = deler.map((d) => d.tekst).join("\n");
   const felter = utfyllesSenere(alleTekster);
   const harNavn = /\bXX\b/.test(alleTekster);
+  const harSvarfrist = Boolean(svarfrist) && deler.some((d) => templateHasKlokkeslettDagToken(d.mal));
   const alleHarDato = deler.every((d) => /\bDATO\b/.test(d.tekst));
   const ingenHarDato = deler.every((d) => !/\bDATO\b/.test(d.tekst));
 
@@ -83,7 +90,7 @@ export function lagFellesPrompt(grupper: PromptGruppe[]): string {
     "Skriv én sammenhengende melding, ikke én melding per standardtekst. Ha bare én hilsen, én avslutning og én signatur.",
     "Hvert legemiddel skal bare få det som står i sin egen standardtekst. Ikke bland hva som fjernes, hva som reduseres, og hva kunden må svare på. Nevn legemidlene ved navn der det ellers kan misforstås hvilke det gjelder.",
     "Behold ordlyden i standardtekstene så langt det går. Står det samme i flere av dem, for eksempel om tre måneders bruk eller tilbakebetaling, skal det bare stå én gang.",
-    ...(blanderSvarOgInfo(deler.map((d) => d.tekst))
+    ...(blanderSvarOgInfo(deler.map((d) => d.mal))
       ? [
           "Noen av standardtekstene ber om svar, andre sier at kunden ikke kan svare. Skriv først det som allerede er bestemt, og deretter det kunden må svare på. Skriv tydelig hvilke legemidler svaret og fristen gjelder, og ta ut setningen om at kunden ikke kan svare på meldingen.",
         ]
@@ -107,6 +114,7 @@ export function lagFellesPrompt(grupper: PromptGruppe[]): string {
       : "Er det to legemidler, skriv dem i en vanlig setning. Er det tre eller flere, bruk en kort liste med bindestrek.",
     `Skriv navn, styrke og dato nøyaktig som i ${flere ? "listene" : "listen"}, og ta med alle legemidlene.`,
     `Ikke legg til dosering, medisinske råd eller annet som ikke står i ${flere ? "standardtekstene eller listene" : "standardteksten eller listen"}.`,
+    ...(harSvarfrist ? [`Behold svarfristen «${svarfrist}» akkurat slik den står.`] : []),
     ...(felter.length > 0
       ? [`La ${felter.map((f) => `«${f}»`).join(" og ")} stå uendret. Det fyller jeg ut selv.`]
       : []),

@@ -61,6 +61,13 @@ import {
   tokenRegexSource,
   usePreparatRows,
 } from "../utils/preparat";
+import {
+  CLOCK_TALL_OPTIONS,
+  DURING_DAY_VALUE,
+  formatClockTallValue,
+  getAutomaticClockTallDay,
+  getAutomaticClockTallTime,
+} from "../utils/clock";
 import { buildPreviewContent, removeCompanyName, templateHasPreparatToken, templateUsesPreparat1 } from "../utils/content";
 import {
   INKONTINENSUTSTYR,
@@ -182,12 +189,7 @@ function parsePalettePrefill(value: unknown): PalettePrefill | null {
 }
 
 type ClockTallDay = ClockDay;
-const CLOCK_TALL_OPTIONS = ["11:00", "12:00", "13:00", "14:00", "15:00"] as const;
 const DEFAULT_CLOCK_TALL_TIME = "11:00";
-// Fraseverdi (ikke et klokkeslett): rendres som "i løpet av dagen" og fjerner
-// «(innen) klokken» rett foran tokenet, slik at setningen leser naturlig.
-const DURING_DAY_VALUE = "during-day";
-const DURING_DAY_LABEL = "i løpet av dagen";
 
 function sanitizeFarmasoytSignature(text: string): string {
   if (!text) return text;
@@ -268,46 +270,6 @@ function clearStoredDraft(id: string): void {
 
 function formatDraftTime(ms: number): string {
   return new Date(ms).toLocaleString("nb-NO", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
-
-function formatClockTallValue(time: string, day: ClockTallDay): string {
-  const trimmedTime = (time ?? "").trim();
-  if (!trimmedTime) return "";
-
-  // Fraseverdi ("i løpet av dagen") er ikke et klokkeslett og har ingen dag-del.
-  if (trimmedTime === DURING_DAY_VALUE) return DURING_DAY_LABEL;
-
-  const match = trimmedTime.match(/^(\d{1,2}):(\d{2})$/);
-  const displayTime =
-    match && match[2] === "00" ? String(Number(match[1])) : trimmedTime;
-
-  if (day === "sunday") return `${displayTime} på søndag`;
-  return `${displayTime} ${day === "tomorrow" ? "i morgen" : "i dag"}`;
-}
-
-function getAutomaticClockTallDay(time: string, now = new Date()): ClockTallDay {
-  const trimmedTime = (time ?? "").trim();
-  const match = trimmedTime.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return "today";
-
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return "today";
-
-  const selectedMinutes = hours * 60 + minutes;
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
-  return selectedMinutes > currentMinutes ? "today" : "tomorrow";
-}
-
-// Tidsavhengig standardvalg for klokkeslett-tokenet: før kl. 11 foreslås kl. 11,
-// fra kl. 11 til 13 foreslås kl. 14, og etter kl. 13 foreslås "i løpet av dagen".
-// Nullstilles naturlig etter midnatt siden det beregnes ut fra nåværende time.
-function getAutomaticClockTallTime(now = new Date()): string {
-  const hour = now.getHours();
-  if (hour < 11) return "11:00";
-  if (hour < 13) return "14:00";
-  return DURING_DAY_VALUE;
 }
 
 function buildInitialTallValues(template: string): Record<number, string> {

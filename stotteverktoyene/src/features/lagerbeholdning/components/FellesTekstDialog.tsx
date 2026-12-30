@@ -17,7 +17,16 @@ import CheckIcon from "@mui/icons-material/Check";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 
 import { logItem } from "../../../shared/services/usage";
+import ClockTokenInput, { type ClockDay } from "../../standardtekster/components/ClockTokenInput";
 import { readCachedOrFetchStandardTekster } from "../../standardtekster/hooks/useStandardTekster";
+import {
+  CLOCK_TALL_OPTIONS,
+  DURING_DAY_VALUE,
+  formatClockTallValue,
+  getAutomaticClockTallDay,
+  getAutomaticClockTallTime,
+} from "../../standardtekster/utils/clock";
+import { templateHasKlokkeslettDagToken } from "../../standardtekster/utils/preparat";
 import { blanderSvarOgInfo, lagFellesPrompt, maanedOgAar } from "../lib/aiPrompt";
 
 export type FellesPreparat = { id: string; navn: string; dekketTil: Date };
@@ -55,6 +64,10 @@ export function FellesTekstDialog({
   const [tekster, setTekster] = useState<Record<string, string> | null>(null);
   const [navn, setNavn] = useState<Record<string, string> | null>(null);
   const [feil, setFeil] = useState(false);
+  // Svarfristen (KLOKKESLETT_DAG) starter med samme forslag ut fra klokka som i Standardtekster.
+  const [fristTid, setFristTid] = useState(() => getAutomaticClockTallTime());
+  const [fristDag, setFristDag] = useState<ClockDay>(() => getAutomaticClockTallDay(getAutomaticClockTallTime()));
+  const svarfrist = formatClockTallValue(fristTid, fristDag);
   const [kopi, setKopi] = useState<"kopiert" | "feil" | null>(null);
 
   // Hentes én gang når dialogen åpnes.
@@ -100,8 +113,10 @@ export function FellesTekstDialog({
         mal: tekster[malnokkel(g.title)],
         preparater: g.med.map((p) => ({ navn: navn[p.id] || p.navn, dekketTil: p.dekketTil })),
       })),
+      svarfrist,
     );
-  }, [grupper, navn, tekster]);
+  }, [grupper, navn, svarfrist, tekster]);
+  const harSvarfrist = grupper.some((g) => templateHasKlokkeslettDagToken(tekster?.[malnokkel(g.title)] ?? ""));
   const blanderSvar = Boolean(
     prompt && tekster && blanderSvarOgInfo(grupper.map((g) => tekster[malnokkel(g.title)])),
   );
@@ -211,6 +226,37 @@ export function FellesTekstDialog({
                 </Box>
               );
             })}
+            {harSvarfrist && (
+              <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, mt: 1.5 }}>
+                <Typography sx={{ fontSize: 14, fontWeight: 600 }}>Svarfrist</Typography>
+                <ClockTokenInput
+                  value={svarfrist}
+                  time={fristTid}
+                  day={fristDag}
+                  times={CLOCK_TALL_OPTIONS}
+                  phraseValue={DURING_DAY_VALUE}
+                  onPickTime={(tid) => {
+                    setFristTid(tid);
+                    if (tid !== DURING_DAY_VALUE) setFristDag(getAutomaticClockTallDay(tid));
+                  }}
+                  onPickDay={setFristDag}
+                  sx={{
+                    font: "inherit",
+                    fontSize: 14,
+                    color: "text.primary",
+                    backgroundColor: "transparent",
+                    border: 1,
+                    borderColor: "divider",
+                    borderRadius: "6px",
+                    px: 1.5,
+                    py: 0.75,
+                    cursor: "pointer",
+                    "&:hover": { borderColor: "text.primary" },
+                    "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 1 },
+                  }}
+                />
+              </Box>
+            )}
             {blanderSvar && (
               <Alert severity="info" sx={{ mt: 1 }}>
                 Noen av tekstene ber om svar, andre sier at kunden ikke kan svare. Prompten ber AI-chatten beholde
