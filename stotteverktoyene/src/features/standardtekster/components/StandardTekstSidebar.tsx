@@ -49,6 +49,8 @@ type Props = {
   onMoveFavorite: (draggedId: string, targetId: string, position: "before" | "after") => void;
   // Tekster som er knyttet til et av de valgte preparatene. Vises øverst, over favorittene.
   recommendedIds?: string[];
+  // Nummeret hver tekst har i listen over tekster som skal kombineres (id → «1» eller «1, 3»).
+  kombinertNummer?: Record<string, string>;
   // Valg fra anbefalingen beholder de valgte preparatene (ellers nullstilles de ved nytt valg).
   onSelectRecommended?: (id: string) => void;
 };
@@ -140,6 +142,7 @@ export default function StandardTekstSidebar({
   onToggleFavorite: toggleFavorite,
   onMoveFavorite: moveFavoriteTo,
   recommendedIds = [],
+  kombinertNummer = {},
   onSelectRecommended,
 }: Props) {
   const { user } = useAuthUser();
@@ -655,6 +658,15 @@ export default function StandardTekstSidebar({
                                 <span className={styles.listItemMeta}>Deaktivert</span>
                               )}
                             </button>
+
+                            {kombinertNummer[it.id] && (
+                              <span
+                                className={styles.kombinerNr}
+                                title={`Nummer ${kombinertNummer[it.id]} i listen over tekster som kombineres`}
+                              >
+                                {kombinertNummer[it.id]}
+                              </span>
+                            )}
 
                             {isFavoritesGroup ? (
                               <Tooltip title="Dra for å endre rekkefølge" placement="top" arrow>

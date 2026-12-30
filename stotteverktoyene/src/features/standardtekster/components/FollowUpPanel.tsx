@@ -16,6 +16,8 @@ type Props = {
   /** Alle favoritter i brukerens rekkefølge. Panelet viser dem som er svar. */
   favorites: string[];
   onToggleFavorite: (id: string) => void;
+  /** Nummeret hver tekst har i listen over tekster som skal kombineres. */
+  kombinertNummer: Record<string, string>;
   selectedId: string | null;
   onOpen: (id: string) => void;
   onBack: () => void;
@@ -36,6 +38,7 @@ export default function FollowUpPanel({
   replies,
   favorites,
   onToggleFavorite,
+  kombinertNummer,
   selectedId,
   onOpen,
   onBack,
@@ -67,6 +70,16 @@ export default function FollowUpPanel({
   const otherMatches = matches.filter((r) => !favorites.includes(r.id));
   const firstMatch = favoriteMatches[0] ?? otherMatches[0];
 
+  const renderNummer = (id: string) =>
+    kombinertNummer[id] ? (
+      <span
+        className={styles.kombinerNr}
+        title={`Nummer ${kombinertNummer[id]} i listen over tekster som kombineres`}
+      >
+        {kombinertNummer[id]}
+      </span>
+    ) : null;
+
   const renderItem = (id: string, label: string, title?: string) => (
     <li key={id}>
       <button
@@ -76,7 +89,7 @@ export default function FollowUpPanel({
         aria-current={id === selectedId ? "true" : undefined}
         onClick={() => onOpen(id)}
       >
-        {label}
+        {label} {renderNummer(id)}
       </button>
     </li>
   );
@@ -99,6 +112,7 @@ export default function FollowUpPanel({
         >
           {label}
         </button>
+        {renderNummer(reply.id)}
         <IconButton
           size="small"
           className={isFavorite ? undefined : styles.replyStarIdle}
