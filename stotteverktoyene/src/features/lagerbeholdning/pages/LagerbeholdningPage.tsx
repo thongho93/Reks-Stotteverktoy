@@ -1773,7 +1773,7 @@ export default function LagerbeholdningPage() {
                     <Tooltip
                       title={
                         fellesPreparater.length > 1
-                          ? "Én felles tekst når preparatene er dekket til ulike datoer"
+                          ? "Én samlet tekst, med egen dato og standardtekst for hvert preparat"
                           : `Krever minst to preparater med ${HAR_FATT_NOK_MIN_DAGER} dager eller mer`
                       }
                     >
