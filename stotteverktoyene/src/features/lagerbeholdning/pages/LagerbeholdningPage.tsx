@@ -65,7 +65,15 @@ const TO_KOLONNER_FRA = 480;
 import { FellesTekstDialog, type FellesPreparat } from "../components/FellesTekstDialog";
 import { UttakListe } from "../components/UttakListe";
 import { AccentSelection } from "../../../styles/AccentSelection";
-import { erUttakshistorikk, erVarenr, finnAvvisteUttak, parseUttakInput, rensVarenavn } from "../lib/parse";
+import {
+  erUttakshistorikk,
+  erVarenr,
+  fingeravtrykk,
+  finnAvvisteUttak,
+  normaliserLinjer,
+  parseUttakInput,
+  rensVarenavn,
+} from "../lib/parse";
 import {
   beregnVare,
   finnGruppeMaal,
@@ -786,7 +794,7 @@ export default function LagerbeholdningPage() {
   }, []);
   const [sammenfoldet, setSammenfoldet] = useState(false);
   const autoSammenfoldetRef = useRef(false);
-  // Legemiddelkort: åpne/lukkede. Standard er åpne ved få legemidler og lukkede ved mange.
+  // Legemiddelkort: åpne/lukkede. Standard er åpent ved ett legemiddel og lukkede rader ved flere.
   const [kortApen, setKortApen] = useState<Record<string, boolean>>({});
   const [angre, setAngre] = useState<{ ids: string[]; tekst: string } | null>(null);
 
@@ -814,7 +822,11 @@ export default function LagerbeholdningPage() {
   const pendingDoseFocusRef = useRef(false);
   const uttakInputRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Fingeravtrykk av siste innlimte historikk. Selve teksten huskes ikke, siden Nullstill skal fjerne den.
+  const sisteInnlimingRef = useRef("");
+
   const appendUttak = useCallback((text: string) => {
+    sisteInnlimingRef.current = fingeravtrykk(text);
     setInput((prev) => {
       if (!text || prev.includes(text)) return prev;
       return prev.trim() ? `${prev.trim()}\n${text}` : text;
@@ -1042,6 +1054,28 @@ export default function LagerbeholdningPage() {
     setReferansedatoInput(toDateInputValue(new Date()));
   }, []);
 
+  // Nullstill, og lim inn ny uttakshistorikk hvis det ligger en på utklippstavlen. Er det den samme som
+  // nettopp ble tømt, blir siden stående tom.
+  const nullstillOgLimInnNy = useCallback(async () => {
+    const tomt = normaliserLinjer(input);
+    resetAll();
+    if (!autoPasteUttak) return;
+    try {
+      const blokk = extractUttakBlock(await navigator.clipboard.readText());
+      if (!blokk) return;
+      const avtrykk = fingeravtrykk(blokk);
+      if (avtrykk === sisteInnlimingRef.current) return;
+      if (tomt.includes(normaliserLinjer(blokk))) {
+        sisteInnlimingRef.current = avtrykk;
+        return;
+      }
+      setLimFeil(false);
+      appendUttak(blokk);
+    } catch {
+      // Nettleseren tillot ikke lesing av utklippstavlen. Ctrl + V virker fortsatt.
+    }
+  }, [input, resetAll, autoPasteUttak, extractUttakBlock, appendUttak]);
+
   const endreUttak = useCallback((ids: string[], fjern: boolean) => {
     setFjernede((prev) => {
       const neste = new Set(prev);
@@ -1151,19 +1185,20 @@ export default function LagerbeholdningPage() {
 
       if (e.key !== "Escape") return;
       e.preventDefault();
-      resetAll();
+      if (e.repeat) return;
+      void nullstillOgLimInnNy();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [resetAll]);
+  }, [nullstillOgLimInnNy]);
 
   const dark = baseTheme.palette.mode === "dark";
   const harInput = input.trim().length > 0;
   const visListe = harInput && uttakAlle.length > 0 && !redigerTekst;
   const harResultat = visning.length > 0;
-  // Fra tre legemidler vises de som lave rader i én oversikt, og detaljene åpnes i raden. Færre
-  // vises som åpne kort.
-  const visOversikt = visning.length >= 3;
+  // Fra to legemidler vises de som lave rader i én oversikt, og detaljene åpnes i raden. Er det bare
+  // ett, vises det som et åpent kort.
+  const visOversikt = visning.length >= 2;
   // Preparatene som kan stå i en felles tekst: samme grense som for «Svar».
   const fellesValg = beregninger.flatMap((g) =>
     statusKind(g) === "gronn" ? g.members.map((m) => ({ g, m, id: medlemId(g, m) })) : [],
@@ -1305,6 +1340,7 @@ export default function LagerbeholdningPage() {
               {[
                 "Lim inn uttakshistorikken – én linje per uttak (dager, dato, varenr, varenavn, pakker, mengde).",
                 "Flere varer kan limes inn samtidig – preparater med samme virkestoff, styrke og form slås sammen (ulike merkenavn og pakningsstørrelser teller som ett).",
+                "Ny kunde: kopier den nye uttakshistorikken i Reks og trykk Escape her. Den forrige tømmes, og den nye limes inn (når «Auto-lim inn» er på).",
                 "Oppgi dosering per preparat. Velg «Fast dose» for lik mengde med jevne mellomrom (f.eks. 1 per uke), eller «Annet intervall…» for skjeve intervaller (f.eks. hver 3. dag).",
                 "Velg «Varierende dose» når mengden endrer seg gjennom uka eller måneden (f.eks. Marevan) – da legger du inn én linje per dosenivå. Alt regnes om til et gjennomsnittlig dagsforbruk.",
                 "Beholdning = totalt hentet − dagsforbruk × dager siden første uttak.",
@@ -1441,11 +1477,13 @@ export default function LagerbeholdningPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onPaste={(e) => {
-                if (!extractUttakBlock(e.clipboardData.getData("text"))) {
+                const blokk = extractUttakBlock(e.clipboardData.getData("text"));
+                if (!blokk) {
                   e.preventDefault();
                   avvisInnliming();
                   return;
                 }
+                sisteInnlimingRef.current = fingeravtrykk(blokk);
                 setLimFeil(false);
                 pendingDoseFocusRef.current = true;
               }}
@@ -1463,7 +1501,7 @@ export default function LagerbeholdningPage() {
 
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5 }}>
               <Typography sx={{ fontSize: 14, fontWeight: 500 }}>Auto-lim inn</Typography>
-              <Tooltip title="Når feltet er aktivt, limes kopiert uttakshistorikk automatisk inn.">
+              <Tooltip title="Limer inn kopiert uttakshistorikk automatisk når feltet er aktivt, og når du nullstiller med Escape.">
                 <Switch
                   checked={autoPasteUttak}
                   onChange={(e) => setAutoPasteUttak(e.target.checked)}
@@ -1488,7 +1526,7 @@ export default function LagerbeholdningPage() {
               variant="outlined"
               color="inherit"
               startIcon={<RestartAltIcon />}
-              onClick={resetAll}
+              onClick={() => void nullstillOgLimInnNy()}
               sx={{ textTransform: "none", borderRadius: "6px", height: 44, fontWeight: 600, borderColor: "divider" }}
             >
               Nullstill alt
@@ -1757,7 +1795,7 @@ export default function LagerbeholdningPage() {
                   )}
                 </Box>
 
-                {/* Fra tre legemidler ligger alle i én ramme, med én lav rad hver. */}
+                {/* Fra to legemidler ligger alle i én ramme, med én lav rad hver. */}
                 <Box
                   sx={
                     visOversikt
