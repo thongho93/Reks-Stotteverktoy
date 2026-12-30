@@ -30,6 +30,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import {
+  formatPreparatList,
   formatPreparatRowText,
   getAltGroupCount,
   getDoseringTokenIndices,
@@ -61,6 +62,11 @@ import {
   usePreparatRows,
 } from "../utils/preparat";
 import { buildPreviewContent, removeCompanyName, templateHasPreparatToken, templateUsesPreparat1 } from "../utils/content";
+import {
+  INKONTINENSUTSTYR,
+  samleInkontinensutstyr,
+  storForbokstavIStarten,
+} from "../utils/inkontinensutstyr";
 import { renderContentWithPreparatHighlight } from "../utils/render";
 import styles from "../../../styles/standardTekstPage.module.css";
 import { useStandardTekster } from "../hooks/useStandardTekster";
@@ -605,6 +611,7 @@ export default function StandardTekstPage() {
     reformatPickedPreparats,
     setPickedForRow,
     addFreeTextPreparat,
+    setGruppenavn,
   } = usePreparatRows();
 
   // Preparatene som er valgt nå, brukt til å anbefale tekster som er knyttet til dem.
@@ -1266,6 +1273,13 @@ export default function StandardTekstPage() {
   const pickedPreparats = useMemo(
     () => preparatRows.map((r) => r.picked).filter(Boolean) as string[],
     [preparatRows],
+  );
+  // Navnene slik de står i teksten. Tellinger (varen/varene, den/de) bruker `pickedPreparats`,
+  // siden kunden fortsatt har bestilt flere varer.
+  const tekstPreparater = useMemo(
+    () =>
+      samleInkontinensutstyr(preparatRows, { behold: templateUsesPreparat1(activeTemplateContent) }),
+    [preparatRows, activeTemplateContent],
   );
 
   const normalizedDato = useMemo(() => {
@@ -2509,29 +2523,30 @@ export default function StandardTekstPage() {
 
     // Ensure PREPARAT tokens are actually resolved in the copied text.
     // Preview replaces them in the renderer, but clipboard needs real text.
-    if (pickedPreparats.length) {
-      const list =
-        pickedPreparats.length === 1
-          ? pickedPreparats[0]
-          : pickedPreparats.length === 2
-            ? `${pickedPreparats[0]} og ${pickedPreparats[1]}`
-            : `${pickedPreparats.slice(0, -1).join(", ")} og ${pickedPreparats.slice(-1)}`;
+    if (tekstPreparater.length) {
+      const navn = tekstPreparater.map((p) => p.text);
+      const list = formatPreparatList(navn);
+      const settInn = (token: RegExp, verdi: string) => {
+        text = text.replace(token, (_token: string, offset: number, hele: string) =>
+          storForbokstavIStarten(verdi, hele.slice(0, offset)),
+        );
+      };
 
       // Replace PREPARAT (list) always
-      text = text.replace(/\bPREPARAT\b/g, list);
+      settInn(/\bPREPARAT\b/g, list);
 
       // Replace PREPARAT1.
       // If the template only uses PREPARAT1 but multiple preparater are chosen,
       // we insert the full list (same behaviour as preview).
-      if (pickedPreparats.length > 1 && !/\bPREPARAT2\b/.test(selectedContent)) {
-        text = text.replace(/\bPREPARAT1\b/g, list);
-      } else if (pickedPreparats[0]) {
-        text = text.replace(/\bPREPARAT1\b/g, pickedPreparats[0]);
+      if (navn.length > 1 && !/\bPREPARAT2\b/.test(selectedContent)) {
+        settInn(/\bPREPARAT1\b/g, list);
+      } else {
+        settInn(/\bPREPARAT1\b/g, navn[0]);
       }
 
       // Replace PREPARAT2 only if we actually have a second preparat
-      if (pickedPreparats[1]) {
-        text = text.replace(/\bPREPARAT2\b/g, pickedPreparats[1]);
+      if (navn[1]) {
+        settInn(/\bPREPARAT2\b/g, navn[1]);
       }
     }
 
@@ -3273,7 +3288,7 @@ export default function StandardTekstPage() {
                 onCopy={copyBodyToClipboard}
                 previewNode={renderContentWithPreparatHighlight(
                   previewContent || "(Tom tekst)",
-                  preparatRows.map((r) => r.picked),
+                  tekstPreparater.map((p) => p.text),
                   {
                     enableSecondaryHighlight: templateUsesPreparat1(activeTemplateContent),
                     tallValues: (() => {
@@ -3384,7 +3399,14 @@ export default function StandardTekstPage() {
                     // Rett preparatnavnet rett i teksten, eller skriv fritekst før noe er valgt.
                     // Varenummeret på en valgt rad beholdes.
                     onPickedPreparatChange: (pickedIndex, value) => {
-                      const row = preparatRows.filter((r) => r.picked)[pickedIndex];
+                      const rowIds = tekstPreparater[pickedIndex]?.rowIds ?? [];
+                      if (rowIds.length > 1) {
+                        const navn = value.trim();
+                        const erStandard = !navn || navn.toLowerCase() === INKONTINENSUTSTYR;
+                        setGruppenavn(rowIds, erStandard ? null : value);
+                        return;
+                      }
+                      const row = preparatRows.find((r) => r.id === rowIds[0]);
                       if (row) {
                         if (value.trim()) setPickedForRow(row.id, value);
                         else if (row.freeText) removePreparatById(row.id);

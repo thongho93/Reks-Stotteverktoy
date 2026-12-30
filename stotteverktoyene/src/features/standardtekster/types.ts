@@ -73,4 +73,9 @@ export type PreparatRow = {
   // true når teksten er skrevet rett i teksten uten at et varenummer er valgt.
   // Slike rader har ingen produktdata og regnes ikke som et valgt produkt.
   freeText?: boolean;
+
+  // true for bleier, uridom, urinposer o.l. To eller flere slike får ett felles navn i teksten.
+  inkontinensutstyr?: boolean;
+  // Fellesnavnet når brukeren har rettet det rett i teksten.
+  gruppenavn?: string | null;
 };
